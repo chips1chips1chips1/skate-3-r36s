@@ -1,0 +1,18 @@
+{
+  "version": 4,
+  "name": "skate3.zip",
+  "items": ["Skate 3.sh", "skate3"],
+  "items_opt": [],
+  "attr": {
+    "title": "Skate 3 (skate-3-vita)",
+    "porter": "R36S adaptation of irolup/skate-3-vita",
+    "desc": "Skate 3 on a native engine reimplementation, using your own converted game data.",
+    "inst": "Bake the game data with vita-bake (VITA_BAKE_TEXTURES=r36s) and copy the packs into skate3/skatevita. See README.md.",
+    "genres": ["sports"],
+    "image": {},
+    "rtr": false,
+    "exp": false,
+    "runtime": null,
+    "reqs": []
+  }
+}
