@@ -42,7 +42,7 @@ fn controller() -> *mut core::ffi::c_void {
         return current;
     }
     unsafe {
-        SDL_InitSubSystem(SDL_INIT_JOYSTICK | SDL_INIT_GAMECONTROLLER);
+        sdl::init_subsystem(SDL_INIT_JOYSTICK | SDL_INIT_GAMECONTROLLER);
         for index in 0..SDL_NumJoysticks() {
             if SDL_IsGameController(index) != 0 {
                 let c = SDL_GameControllerOpen(index);
@@ -239,7 +239,7 @@ unsafe extern "C" fn audio_callback(userdata: *mut core::ffi::c_void, stream: *m
 /// call. Returns false if the device did not open.
 pub fn start_audio(fill: impl FnMut(&mut [i16]) + Send + 'static) -> bool {
     unsafe {
-        if SDL_InitSubSystem(SDL_INIT_AUDIO) != 0 {
+        if sdl::init_subsystem(SDL_INIT_AUDIO) != 0 {
             println!("SDL audio init failed: {}", sdl::error());
             return false;
         }
