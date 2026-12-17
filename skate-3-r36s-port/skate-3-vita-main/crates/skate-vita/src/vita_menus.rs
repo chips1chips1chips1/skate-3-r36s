@@ -8,6 +8,8 @@
 //! the living world and the system.
 use skate_core::menu_values::{number, ValueRule};
 use skate_core::menus::SettingValue;
+use skate_core::menus::EntryKind;
+use skate_core::menus::MapNode;
 use skate_core::menus::{
     EntryRef, Handler, Icon, Item, Link, MenuContext, MenuRegistry, Owner, Setting, Tab, ValueHook, Widget,
 };
@@ -130,7 +132,7 @@ fn world_row(list: &[(usize, &str)], help: &str) -> SubOptionRow {
 }
 
 /// The menu structure: items, tabs, sub-option lists and the Vita's settings screens (before the registry).
-pub fn customize(c: Customize, worlds: &Worlds) {
+pub fn customize(mut c: Customize, worlds: &Worlds) {
     let item = |id: &str, label: &str, icon: &str, help: &str, kind: i32| Item {
         id: id.into(),
         label: label.into(),
@@ -263,6 +265,52 @@ pub fn customize(c: Customize, worlds: &Worlds) {
             c.settings_titles.resize(screen, filler);
         }
         c.settings_titles.push(title.into());
+    }
+    let dlc_parent = c
+        .data
+        .map_nodes
+        .iter()
+        .find(|n| n.entry.kind == EntryKind::MapListing && n.entry.id == "progression_locations")
+        .or_else(|| c.data.map_nodes.iter().find(|n| n.entry.kind == EntryKind::MapListing))
+        .map(|n| n.entry.clone());
+    let mut next_order = dlc_parent
+        .as_ref()
+        .and_then(|parent| {
+            c.data
+                .map_nodes
+                .iter()
+                .filter(|n| n.parent.as_ref() == Some(parent))
+                .map(|n| n.order)
+                .max()
+        })
+        .unwrap_or_else(|| c.data.map_nodes.iter().map(|n| n.order).max().unwrap_or(0))
+        + 1;
+    let identity_matrix: [[f32; 4]; 4] = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    for (world_name, label) in crate::packs::EXTRA.iter() {
+        let already_listed = c
+            .data
+            .map_nodes
+            .iter()
+            .any(|n| n.entry.id == *world_name && matches!(n.entry.kind, EntryKind::World | EntryKind::FeLocation));
+        if !already_listed {
+            c.data.map_nodes.push(MapNode {
+                entry: EntryRef { kind: EntryKind::World, id: (*world_name).to_owned() },
+                parent: dlc_parent.clone(),
+                label: (*label).to_owned(),
+                order: next_order,
+            });
+            next_order += 1;
+        }
+        if let Some(teleports) = c.teleports.as_deref_mut() {
+            teleports
+                .entry((*world_name).to_owned())
+                .or_insert_with(|| ((*world_name).to_owned(), identity_matrix));
+        }
     }
 }
 

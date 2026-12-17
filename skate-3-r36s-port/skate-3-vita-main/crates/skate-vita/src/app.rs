@@ -470,6 +470,23 @@ pub fn run() -> ! {
                 crate::skaters::save(&list);
             }
         }
+        #[cfg(all(feature = "r36s", not(target_os = "vita")))]
+        {
+            let menu_active = matches!(
+                screen,
+                Screen::Main
+                    | Screen::Pause
+                    | Screen::Settings { .. }
+                    | Screen::Controls { .. }
+                    | Screen::Calibration { .. }
+            );
+            let section = if menu_active {
+                vita_platform::layout::Section::Menu
+            } else {
+                vita_platform::layout::Section::Gameplay
+            };
+            vita::set_layout_section(section);
+        }
         let pad = vita::pad();
         let pressed = buttons.pressed(pad.buttons);
         let frame_dt = (frame_start - prev_frame).as_secs_f32().min(0.1);
@@ -673,9 +690,8 @@ pub fn run() -> ! {
                     use skate_core::team::Effect;
                     match effect {
                         Effect::EditSkater(_) => {
-                            // The debug unlock-all is retail's unlock-all byte (+0x24, not saved).
-                            s.progression.unlocks.unlock_all = settings.cac_unlock_all;
-                            let screen = s.player.clone().map(|record| skate_core::cac::Cac::open(record, &s.progression.unlocks, cac_data.clone()));
+                            // Everything unlocked in the customisation for now (retail's unlock-all byte, on its own copy of the store).
+                            let screen = s.player.clone().map(|record| skate_core::cac::Cac::open(record, &crate::progression::cac_unlocks(&s.progression.unlocks, settings.cac_unlock_all), cac_data.clone()));
                             let cash = s.progression.brand.cash;
                             if !screen.is_some_and(|screen| fe_menus.open_cac(screen, cash)) {
                                 println!("customisation not available");
@@ -751,9 +767,8 @@ pub fn run() -> ! {
                             if !fe_menus.open_team(team) {
                                 // Without the team movie: the customisation directly (the 3 Nov stand-in).
                                 println!("team screen not available; the customisation opens directly");
-                                // The debug unlock-all is retail's unlock-all byte (+0x24, not saved).
-                            s.progression.unlocks.unlock_all = settings.cac_unlock_all;
-                            let screen = s.player.clone().map(|record| skate_core::cac::Cac::open(record, &s.progression.unlocks, cac_data.clone()));
+                                // Everything unlocked in the customisation for now (retail's unlock-all byte, on its own copy of the store).
+                                let screen = s.player.clone().map(|record| skate_core::cac::Cac::open(record, &crate::progression::cac_unlocks(&s.progression.unlocks, settings.cac_unlock_all), cac_data.clone()));
                                 let cash = s.progression.brand.cash;
                                 if !screen.is_some_and(|screen| fe_menus.open_cac(screen, cash)) {
                                     println!("customisation not available");
@@ -2054,15 +2069,18 @@ fn handle_input(
 fn menu_worlds() -> crate::vita_menus::Worlds {
     let at = |name: &str| WORLDS.iter().position(|w| *w == name).unwrap_or(0);
     let list = |names: &[(&'static str, &'static str)]| names.iter().map(|(w, label)| (at(w), *label)).collect();
+    let mut parks: Vec<(usize, &'static str)> = list(&[
+        ("StartPark", "Start Park"),
+        ("MegaPark", "Mega Park"),
+        ("BlackBoxPark", "Black Box"),
+        ("IndustrialSkatePark", "Industrial Park"),
+        ("DownTownSkatePark", "Downtown Park"),
+        ("MaloofMoneyCup", "Maloof Cup"),
+    ]);
+    // The player's DLC maps (baked as `map_<Name>.pak`) join the parks list after the disc's.
+    parks.extend(crate::packs::EXTRA.iter().map(|(name, label)| (at(name), *label)));
     crate::vita_menus::Worlds {
-        parks: list(&[
-            ("StartPark", "Start Park"),
-            ("MegaPark", "Mega Park"),
-            ("BlackBoxPark", "Black Box"),
-            ("IndustrialSkatePark", "Industrial Park"),
-            ("DownTownSkatePark", "Downtown Park"),
-            ("MaloofMoneyCup", "Maloof Cup"),
-        ]),
+        parks,
         districts: list(&[("Industrial", "Industrial"), ("University", "University"), ("DownTown", "Downtown")]),
         training: list(&[("SkateSchool", "Skate School"), ("Course", "Course")]),
     }

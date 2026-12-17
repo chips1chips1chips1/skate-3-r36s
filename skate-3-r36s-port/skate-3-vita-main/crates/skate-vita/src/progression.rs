@@ -81,6 +81,20 @@ pub fn save(p: &Progression) {
     }
 }
 
+/// NOT RETAIL: the customisation opens with everything unlocked (clothes, boards, wheels, trucks, accessories, hair,
+/// sponsor and DLC items) until the career can grant them. Set it to `false` once it does; saved unlocks and the debug
+/// unlock-all setting keep working either way.
+pub const ALL_CAC_UNLOCKED: bool = true;
+
+/// The unlock store the customisation opens with: a copy of the profile's, with retail's unlock-all byte (+0x24,
+/// every check passes, nothing is new) set when the debug setting or `ALL_CAC_UNLOCKED` asks for it. The profile's own
+/// store is never changed, so locks elsewhere (Challenge Map locations, worlds) are as they were.
+pub fn cac_unlocks(profile: &UnlockStore, debug_unlock_all: bool) -> UnlockStore {
+    let mut store = profile.clone();
+    store.unlock_all = debug_unlock_all || ALL_CAC_UNLOCKED;
+    store
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -98,6 +112,18 @@ mod tests {
         assert_eq!(again, p);
         assert!(again.unlocks.is_new(UnlockKind::ClothingSponsor, "cac_shoe_emerica_promo"));
         assert!(!again.unlocks.is_new(UnlockKind::Entitlements, "EMERICA_SHOE_UNLOCK"));
+    }
+
+    #[test]
+    fn the_customisation_gets_everything_unlocked_and_the_profile_is_untouched() {
+        let profile = Progression::default().unlocks;
+        let cac = cac_unlocks(&profile, false);
+        for kind in skate_core::unlocks::UnlockKind::ALL {
+            assert_eq!(cac.has(kind, "any_item_at_all", true), ALL_CAC_UNLOCKED, "{kind:?}");
+            assert!(!cac.is_new(kind, "any_item_at_all") || !ALL_CAC_UNLOCKED);
+        }
+        assert!(!profile.unlock_all, "the profile's own store keeps its locks");
+        assert!(!profile.has(UnlockKind::Locations, "any_item_at_all", true));
     }
 
     #[test]

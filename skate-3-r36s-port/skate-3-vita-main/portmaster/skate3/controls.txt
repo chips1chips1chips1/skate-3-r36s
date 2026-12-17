@@ -1,0 +1,105 @@
+# ======================================================================
+#  SKATE 3 R36S - BUTTON LAYOUT
+# ======================================================================
+#  This file is read every time the game starts. Open it with any text
+#  editor (Notepad is fine), change what you want, save it, and start
+#  the game again. Lines that start with # are notes and are ignored.
+#
+#  SECTIONS
+#    [gameplay]   used while skating / in-game
+#    [menu]       used in menus (if omitted, falls back to [gameplay])
+#
+#  HOW IT WORKS
+#    Each line is:     YOUR BUTTON = GAME BUTTON
+#    "Your button" is a button on the console. "Game button" is the Xbox
+#    360 button the game thinks you pressed (Skate 3 was made for the
+#    Xbox 360 controller, so the game's own names are Xbox names).
+#
+#  YOUR BUTTONS (the left side of a line)
+#    A  B  X  Y            the four face buttons, named the way your
+#                          console's controller profile names them
+#                          (if A and B feel swapped compared with the
+#                          labels on your console, swap them below)
+#    L1  R1                the shoulder buttons
+#    L2  R2                the triggers
+#    START  SELECT         the two small buttons
+#    UP  DOWN  LEFT  RIGHT the D-pad
+#    L3  R3                stick clicks 
+#
+#  GAME BUTTONS (the right side of a line)
+#    A  B  X  Y            Xbox face buttons (A = confirm in menus)
+#    LB  RB                Xbox bumpers
+#    LT  RT                Xbox triggers
+#    START  BACK           Xbox Start and Back
+#    UP  DOWN  LEFT  RIGHT Xbox D-pad
+#    L3  R3                stick clicks
+#    NONE                  does nothing
+#
+#  COMBOS
+#    Hold one button and press another, like  SELECT+L1 = L3
+#    While a combo is held, its two buttons do nothing else.
+#    (The bail chord needs LT + RT + L3 + R3 at once; that is why
+#     the two combos below exist on a console with no stick clicks.)
+#
+#  TIPS
+#    - To swap two buttons, change both of their lines (A = B and B = A).
+#    - Put NONE on the right side to switch a button off.
+#    - A line the game cannot understand is skipped, and the reason is
+#      written in log.txt.
+#    - If you break something, delete this file: the game writes a
+#      fresh one the next time it starts.
+# ======================================================================
+
+[gameplay]
+# Face buttons
+A = B
+B = A
+X = Y
+Y = X
+
+# Shoulders and triggers
+L1 = LB
+R1 = RB
+L2 = LT
+R2 = RT
+
+# Small buttons
+START = START
+SELECT = BACK
+
+# D-pad
+UP = UP
+DOWN = DOWN
+LEFT = LEFT
+RIGHT = RIGHT
+
+# Stick clicks
+L3 = L3
+R3 = R3
+
+[menu]
+# Face buttons
+A = A
+B = B
+X = X
+Y = Y
+
+# Shoulders and triggers
+L1 = LB
+R1 = RB
+L2 = LT
+R2 = RT
+
+# Small buttons
+START = START
+SELECT = BACK
+
+# D-pad
+UP = UP
+DOWN = DOWN
+LEFT = LEFT
+RIGHT = RIGHT
+
+# Stick clicks
+L3 = L3
+R3 = R3

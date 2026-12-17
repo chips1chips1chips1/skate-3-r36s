@@ -154,6 +154,15 @@ pub fn ui_viewport() {
     }
     use_rect(4);
 }
+/// Call before a full-screen overlay (the session-marker return dissolve): the whole screen on the R36S, whatever the
+/// frame already drew. It does not touch the frame's cleared flag. Nothing to do on the Vita.
+#[cfg(all(feature = "r36s", not(target_os = "vita")))]
+pub fn overlay_viewport() {
+    use_rect(0);
+}
+#[cfg(not(all(feature = "r36s", not(target_os = "vita"))))]
+#[inline]
+pub fn overlay_viewport() {}
 #[cfg(not(all(feature = "r36s", not(target_os = "vita"))))]
 #[inline]
 pub fn scene_viewport() {}

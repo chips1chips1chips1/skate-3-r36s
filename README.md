@@ -1,41 +1,61 @@
-# Skate 3 for R36S
+# Skate 3 for R36S (v0.2)
 
-An unofficial Windows/WSL builder for the R36S running ArkOS, based on [skate-3-vita](https://github.com/irolup/skate-3-vita). It builds device-ready files from your own Skate 3 Xbox 360 ISO. This repository does not include the game or extracted game data.
+An unofficial Windows/WSL builder for Skate 3 on the R36S, based on [skate-3-vita](https://github.com/irolup/skate-3-vita). You supply your own Skate 3 Xbox 360 ISO. No game files or game data are included.
 
-## Requirements
+## What's new in v0.2
 
-- Windows 10 version 2004 or newer, or Windows 11
-- Your own Skate 3 Xbox 360 ISO
-- Internet access and plenty of free disk space (a full build uses tens of GB of temporary space)
-- An R36S running ArkOS and its SD card
+* Optional DLC maps, listed in the Challenge Map and under Parks
+* The character creator has everything unlocked
+* Some UI Fixes
+* Custom Controls!
 
-## Build on Windows
+## What you need
 
-1. On GitHub, choose **Code > Download ZIP**, then extract the downloaded repository into its own folder. Keep all files and folders together. 
-2. Double-click `Skate3-MakePort.bat` at the root of the extracted folder.
-3. On first use, the launcher may install WSL and Ubuntu. Follow any Windows restart prompt, finish Ubuntu setup, then run the batch file again.
-4. Select your own Skate 3 ISO, choose Quick or Full, and choose whether to remove temporary build files. The first build downloads its tools and may ask for your Ubuntu password. Keep the window open; a full build takes a while. If it stops, run the batch file again to continue.
-5. When finished, the `Skate 3 Port` folder opens on your Desktop. Copy `Skate 3.sh` and the `skate3` folder into `roms/ports/` (or `roms2/ports/`) on the R36S SD card. Merge/replace if prompted, restart EmulationStation, and launch Skate 3 from Ports.
+* Windows 10 (version 2004 or newer) or Windows 11
+* Your own Skate 3 Xbox 360 ISO
+* An internet connection and 25gb+ of free space
+* An R36S and its SD card (tested on dArkOSRE)
 
-Quick builds the Start Park for a first try. Full adds the University district, more props and characters, audio, trick guide, and customization. Performance varies by scene and build; no reliable FPS figure is available at this moment.
+## Build
 
-## Build from WSL manually
+1. Download the ZIP for this version and extract all of it into a new folder.
+2. Double-click `Skate3-MakePort.bat`.
+3. If it installs WSL/Ubuntu, restart if asked, create your Ubuntu username and password, then run the `.bat` again.
+4. Pick your ISO, Quick or Full, whether to delete temporary files, your DLC folder (optional) and where to save.
+5. Keep the window open until it says Done. If it stops, run it again to continue.
 
-From the extracted repository root, run the builder from its source folder:
+Quick builds the Start Park for a first try. Full adds more of the game, including more areas, characters and audio.
 
-```bash
-cd skate-3-r36s-port/skate-3-vita-main
-bash tools/r36s/make-port.sh "/path/to/Skate 3.iso"          # full build
-QUICK=1 bash tools/r36s/make-port.sh "/path/to/Skate 3.iso"  # quick test build
-bash tools/r36s/make-port.sh "/path/to/Skate 3.iso" --clean  # also remove temporary files
-```
+Note for Quick builds: the sound is broken and makes a bad noise. This is expected, not a bug. Do a Full build to get proper audio.
 
-The finished folder is `~/skate/Skate3_port_ready`. Copy its contents to the SD card as described above.
+## Install
 
-## Saves and troubleshooting
+Copy `Skate 3.sh` and the `skate3` folder from `Skate 3 Port` into `roms/ports/` (or `roms2/ports/`) on your SD card. Restart EmulationStation and launch Skate 3 from Ports.
 
-Saves and settings are stored in `ports/skate3/skatevita` on the SD card. Back that folder up before replacing an existing build. If the game does not start, include `ports/skate3/log.txt` when asking for help. If the builder stops, share the last lines shown in its window.
+## DLC maps (optional)
 
-## License and project status
+Use your own original Xbox 360 DLC packages (title ID `454108E6`). Put them in a folder whose name starts with `Skate\_3\_DLC` next to your ISO, or pick the folder when asked. Content already unpacked by Xenia will not work. To add DLC later, run the builder again.
 
-This community project is not affiliated with or endorsed by Electronic Arts. Use game data you are entitled to use; do not upload or share ISOs or extracted/generated game data. Source licensing and upstream credits are documented in the included license and provenance files. No project license grants rights to Skate 3 assets.
+## Controls
+
+Edit `ports/skate3/controls.txt` in Notepad. Instructions are included at the top of the file. If you customize it, save a copy before updating so you can keep your layout.
+
+## Updating or going back a version
+
+1. Back up `ports/skate3/skatevita` (saves and settings) from the SD card.
+2. Clear the builder's work folder so files from another version can't get mixed in. In PowerShell:
+
+```powershell
+   wsl -d Ubuntu -e bash -lc "rm -rf \\\~/skate"
+   ```
+
+3. Download the version you want from the Releases page and build it.
+
+## Help
+
+If the game won't start, send `ports/skate3/log.txt`. If the builder stops, send the last lines in its window or `Skate3-MakePort-error.log` from your Desktop. Check logs for your PC name and username before posting them publicly.
+
+## Legal
+
+This project is not affiliated with or endorsed by Electronic Arts. Do not share ISOs or game data, including your finished build. See `LICENSE` and the source folder's `PROVENANCE.md` for licensing and credits.
+

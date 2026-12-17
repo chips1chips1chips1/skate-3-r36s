@@ -247,6 +247,7 @@ pub struct Customize<'a> {
     pub data: &'a mut skate_core::menus::MenuData,
     pub sub_options: &'a mut Vec<SubOptionRow>,
     pub settings_titles: &'a mut Vec<String>,
+    pub teleports: Option<&'a mut std::collections::BTreeMap<String, (String, [[f32; 4]; 4])>>,
 }
 
 /// What a frame of the front end asks of the game.
@@ -571,8 +572,13 @@ impl MenuStage {
         data.map_pictures = map.pictures;
         data.map_markers = map.markers;
         data.map_debug = map.debug;
-        let teleports = map.teleports;
-        customize(Customize { data: &mut data, sub_options: &mut sub_options, settings_titles: &mut settings_titles });
+        let mut teleports = map.teleports;
+        customize(Customize {
+            data: &mut data,
+            sub_options: &mut sub_options,
+            settings_titles: &mut settings_titles,
+            teleports: Some(&mut teleports),
+        });
         let mut menus = RetailMenus::new(data, loaded);
         let language = movies.language();
         let shadow_font = movies.shadow_font();

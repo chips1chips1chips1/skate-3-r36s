@@ -5,10 +5,11 @@ uniform float4 scroll;
 uniform float4 firstWeights;
 uniform float4 secondWeights;
 uniform float fade;
+uniform float ratio;
 
 float4 main(float2 vTexcoord : TEXCOORD0) : COLOR {
-	float4 a = tex2D(noise, vTexcoord * float2(10.0f, 5.625f) + scroll.xy);
-	float4 b = tex2D(noise, vTexcoord * float2(11.0f, 6.625f) + scroll.zw);
+	float4 a = tex2D(noise, vTexcoord * float2(10.0f, ratio) + scroll.xy);
+	float4 b = tex2D(noise, vTexcoord * float2(11.0f, ratio + 1.0f) + scroll.zw);
 	float v = clamp(2.0f * (dot(a, firstWeights) + dot(b, secondWeights)) - 2.0f, 0.0f, 1.0f);
 	return float4(v, v, v, fade);
 }

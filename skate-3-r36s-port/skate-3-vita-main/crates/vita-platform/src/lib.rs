@@ -9,6 +9,7 @@
 //!   timers and the data root.
 //! - [`ime`] (Vita only): the system keyboard.
 pub mod controls;
+pub mod layout;
 #[cfg(target_os = "vita")]
 pub mod ime;
 #[cfg(target_os = "vita")]

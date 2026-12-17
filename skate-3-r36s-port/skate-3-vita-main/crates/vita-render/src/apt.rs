@@ -245,6 +245,9 @@ pub struct Dissolve {
     first: GLint,
     second: GLint,
     fade: GLint,
+    /// Noise rows per ten columns: the picture's shape (5.625 on the Vita's 16:9, 7.5 on the R36S's 4:3), so the
+    /// noise grain stays square.
+    ratio: GLint,
 }
 
 impl Dissolve {
@@ -273,13 +276,15 @@ impl Dissolve {
             glBindBuffer(GL_ARRAY_BUFFER, vbo);
             glBufferData(GL_ARRAY_BUFFER, size_of_val(&quad) as GLsizei, quad.as_ptr().cast(), GL_STATIC_DRAW);
             let (scroll, first, second, fade) = (program.uniform(c"scroll"), program.uniform(c"firstWeights"), program.uniform(c"secondWeights"), program.uniform(c"fade"));
-            Self { program, vbo, texture, scroll, first, second, fade }
+            let ratio = program.uniform(c"ratio");
+            Self { program, vbo, texture, scroll, first, second, fade, ratio }
         }
     }
 
     /// Draws the pass over the frame with the generator's current parameters.
     pub fn draw(&mut self, scroll: [f32; 4], first: [f32; 4], second: [f32; 4], progress: f32) {
-        crate::ui_viewport();
+        // The whole screen, not the 16:9 interface band (R36S).
+        crate::overlay_viewport();
         unsafe {
             glDisable(GL_DEPTH_TEST);
             glDisable(GL_CULL_FACE);
@@ -292,6 +297,10 @@ impl Dissolve {
             glUniform4f(self.first, first[0], first[1], first[2], first[3]);
             glUniform4f(self.second, second[0], second[1], second[2], second[3]);
             glUniform1f(self.fade, progress);
+            #[cfg(feature = "r36s")]
+            glUniform1f(self.ratio, 10.0 / crate::math::aspect());
+            #[cfg(not(feature = "r36s"))]
+            glUniform1f(self.ratio, 5.625);
             glBindBuffer(GL_ARRAY_BUFFER, self.vbo);
             for index in 0..6 {
                 glDisableVertexAttribArray(index);

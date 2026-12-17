@@ -2,14 +2,14 @@
 //! thread placement and memory figures. The handheld has no touch panels and no stick clicks, so the Vita's
 //! touch zones are replaced as follows (see `controls.rs` for the mapping that consumes this):
 //!
-//! | R36S | Reported as |
-//! |---|---|
-//! | L1 / R1 | `L1` / `R1` (LB / RB) |
-//! | L2 / R2 | `LTRIGGER` / `RTRIGGER` (LT / RT) |
-//! | Select + L1 / Select + R1 | `L3` / `R3` (the bail chord needs LT + RT + L3 + R3) |
+//! The default layout (every line editable in the player's `controls.txt`, see `layout.rs`): L1 / R1 are LB / RB,
+//! L2 / R2 are LT / RT, and Select + L1 / Select + R1 are L3 / R3 (the bail chord needs LT + RT + L3 + R3).
 use crate::controls::{self, Area, Pad, Settings, Touch, sce};
 use crate::sdl::{self, *};
 use skate_core::input::xbox::XboxState;
+use crate::layout::{self, Layout, Phys, Section};
+use std::sync::atomic::AtomicU8;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicPtr, Ordering};
 
 /// Most touches either panel reports at once (kept for API parity; this device reports none).
@@ -56,8 +56,52 @@ fn controller() -> *mut core::ffi::c_void {
     core::ptr::null_mut()
 }
 
-/// The pad alone: SDL's controller state in the Vita's `SceCtrlData` layout.
+/// Where the player's button layout lives: next to the binary, in the port folder (the launcher runs from there).
+pub const CONTROLS_PATH: &str = "controls.txt";
+
+static LAYOUT: OnceLock<Layout> = OnceLock::new();
+static ACTIVE_SECTION: AtomicU8 = AtomicU8::new(0);
+
+pub fn set_layout_section(section: Section) {
+    let code = match section {
+        Section::Gameplay => 0,
+        Section::Menu => 1,
+    };
+    ACTIVE_SECTION.store(code, Ordering::Release);
+}
+
+fn active_section() -> Section {
+    match ACTIVE_SECTION.load(Ordering::Acquire) {
+        1 => Section::Menu,
+        _ => Section::Gameplay,
+    }
+}
+
+/// The layout: `controls.txt` if it is there (a line that cannot be used is skipped and logged), else the default,
+/// which is also written to `controls.txt` so the player has the file and its key.
+fn layout() -> &'static Layout {
+    LAYOUT.get_or_init(|| match std::fs::read_to_string(CONTROLS_PATH) {
+        Ok(text) => {
+            let (layout, warnings) = Layout::parse(&text);
+            println!("controls: layout read from {CONTROLS_PATH}");
+            for warning in warnings {
+                println!("controls: {CONTROLS_PATH} {warning} (skipped)");
+            }
+            layout
+        }
+        Err(_) => {
+            match std::fs::write(CONTROLS_PATH, layout::DEFAULT_FILE) {
+                Ok(()) => println!("controls: wrote the default layout to {CONTROLS_PATH}"),
+                Err(e) => println!("controls: could not write {CONTROLS_PATH}: {e}"),
+            }
+            Layout::default()
+        }
+    })
+}
+
+/// The pad alone: SDL's controller state in the Vita's `SceCtrlData` layout, through the player's button layout.
 pub fn pad() -> Pad {
+    let layout = layout();
     let c = controller();
     if c.is_null() {
         return Pad::default();
@@ -66,37 +110,31 @@ pub fn pad() -> Pad {
         SDL_GameControllerUpdate();
         let held = |b: i32| SDL_GameControllerGetButton(c, b) != 0;
         let stick = |a: i32| ((i32::from(SDL_GameControllerGetAxis(c, a)) >> 8) + 128).clamp(0, 255) as u8;
-        let trigger = |a: i32| SDL_GameControllerGetAxis(c, a) > 8000;
-        let chord = held(button::BACK);
-        let mut buttons = 0u32;
-        let mut set = |on: bool, bit: u32| {
-            if on {
-                buttons |= bit;
-            }
-        };
-        set(held(button::A), sce::CROSS);
-        set(held(button::B), sce::CIRCLE);
-        set(held(button::X), sce::SQUARE);
-        set(held(button::Y), sce::TRIANGLE);
-        set(held(button::START), sce::START);
-        set(held(button::DPAD_UP), sce::UP);
-        set(held(button::DPAD_DOWN), sce::DOWN);
-        set(held(button::DPAD_LEFT), sce::LEFT);
-        set(held(button::DPAD_RIGHT), sce::RIGHT);
-        // Select alone is Select; Select + a shoulder is a stick click (the device has none).
-        set(chord && !held(button::LEFTSHOULDER) && !held(button::RIGHTSHOULDER), sce::SELECT);
-        set(chord && held(button::LEFTSHOULDER), sce::L3);
-        set(chord && held(button::RIGHTSHOULDER), sce::R3);
-        set(!chord && held(button::LEFTSHOULDER), sce::L1);
-        set(!chord && held(button::RIGHTSHOULDER), sce::R1);
-        // Real stick clicks, where a controller has them.
-        set(held(button::LEFTSTICK), sce::L3);
-        set(held(button::RIGHTSTICK), sce::R3);
         // L2 / R2 are analog triggers on some devices, buttons on the R36S (reported as a full axis).
-        set(trigger(axis::TRIGGERLEFT), sce::LTRIGGER);
-        set(trigger(axis::TRIGGERRIGHT), sce::RTRIGGER);
+        let trigger = |a: i32| SDL_GameControllerGetAxis(c, a) > 8000;
+        let mut down = [false; layout::COUNT];
+        for (phys, on) in [
+            (Phys::A, held(button::A)),
+            (Phys::B, held(button::B)),
+            (Phys::X, held(button::X)),
+            (Phys::Y, held(button::Y)),
+            (Phys::L1, held(button::LEFTSHOULDER)),
+            (Phys::R1, held(button::RIGHTSHOULDER)),
+            (Phys::L2, trigger(axis::TRIGGERLEFT)),
+            (Phys::R2, trigger(axis::TRIGGERRIGHT)),
+            (Phys::Start, held(button::START)),
+            (Phys::Select, held(button::BACK)),
+            (Phys::Up, held(button::DPAD_UP)),
+            (Phys::Down, held(button::DPAD_DOWN)),
+            (Phys::Left, held(button::DPAD_LEFT)),
+            (Phys::Right, held(button::DPAD_RIGHT)),
+            (Phys::L3, held(button::LEFTSTICK)),
+            (Phys::R3, held(button::RIGHTSTICK)),
+        ] {
+            down[phys as usize] = on;
+        }
         Pad {
-            buttons,
+            buttons: layout.apply(active_section(), &down),
             lx: stick(axis::LEFTX),
             ly: stick(axis::LEFTY),
             rx: stick(axis::RIGHTX),
@@ -113,6 +151,7 @@ pub struct Input {
 impl Input {
     pub fn new() -> Self {
         controller();
+        layout(); // reads (or writes) controls.txt now, so the player has the file after the first start
         let area = Area { min_x: 0, min_y: 0, max_x: 1, max_y: 1 };
         Self { front_area: area, rear_area: area }
     }

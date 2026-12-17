@@ -10,9 +10,9 @@ pub const ROOT: &str = "vfs:/assets";
 /// The unpacked converted assets (sim-bench's layout), used if the packs are missing.
 pub const FALLBACK: &str = data!("/assets");
 
-/// Selectable worlds: the procedural Course, then the baked parks.
-/// Selectable worlds: the Course, the seven parks, then the three campaign districts.
-pub const WORLDS: [&str; 11] = [
+/// The worlds that ship on the disc: the Course, the seven parks, then the three campaign districts. Their order
+/// and indices never change (saved settings and replays store them).
+const BASE_WORLDS: [&str; 11] = [
     "Course",
     "StartPark",
     "MegaPark",
@@ -25,6 +25,79 @@ pub const WORLDS: [&str; 11] = [
     "University",
     "DownTown",
 ];
+
+/// Selectable worlds: `BASE_WORLDS`, then every extra map found on the card as `map_<Name>.pak` (the player's own DLC
+/// maps, baked by the builder), sorted by name. The extras come after the disc worlds, so every index above stays
+/// valid whether or not they are present.
+pub static WORLDS: std::sync::LazyLock<Vec<&'static str>> = std::sync::LazyLock::new(|| {
+    let mut worlds: Vec<&'static str> = BASE_WORLDS.to_vec();
+    worlds.extend(EXTRA.iter().map(|(name, _)| *name));
+    worlds
+});
+
+/// The DLC maps on the card: (world name, menu label). Read once, when first asked.
+pub static EXTRA: std::sync::LazyLock<Vec<(&'static str, &'static str)>> = std::sync::LazyLock::new(|| {
+    let mut names = extra_map_names(DIR);
+    names.sort_by_key(|n| n.to_ascii_lowercase());
+    let found: Vec<(&'static str, &'static str)> = names
+        .into_iter()
+        .map(|name| {
+            let label = label_for(&name);
+            (&*Box::leak(name.into_boxed_str()), &*Box::leak(label.into_boxed_str()))
+        })
+        .collect();
+    if !found.is_empty() {
+        println!("DLC maps on the card: {}", found.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(", "));
+    }
+    found
+});
+
+/// `map_<Name>.pak` files in `dir` whose name is not a disc world.
+fn extra_map_names(dir: &str) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    entries
+        .filter_map(|e| e.ok())
+        .filter_map(|e| {
+            let file = e.file_name().into_string().ok()?;
+            let name = file.strip_prefix("map_")?.strip_suffix(".pak")?.to_owned();
+            let usable = !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+            (usable && !BASE_WORLDS.iter().any(|w| w.eq_ignore_ascii_case(&name))).then_some(name)
+        })
+        .collect()
+}
+
+/// A menu label from a map's name: `MaloofMoneyCupDLC` -> "Maloof Money Cup", `Zen` -> "Zen" (words split at capitals,
+/// a trailing "DLC" dropped, underscores to spaces).
+fn label_for(name: &str) -> String {
+    // Proper names for the DLC maps; other maps get a name worked out from the file name.
+    match name {
+        "AGPark" => return "Art Gallery".to_owned(),
+        "BackLotParkDLC" => return "Back Lot Park".to_owned(),
+        "DLC_DW_MegaCompund" => return "Danny Way's Hawaiian Dream".to_owned(),
+        "DownTownSkateParkNightDLC" => return "Downtown Skate Park (Night)".to_owned(),
+        "MaloofMoneyCupDLC" => return "Maloof Money Cup NYC".to_owned(),
+        "SanitariumDLC" => return "Sanitarium".to_owned(),
+        "Zen" => return "Zen".to_owned(),
+        _ => {}
+    }
+    let name = name.strip_suffix("DLC").filter(|n| !n.is_empty()).unwrap_or(name);
+    let mut out = String::new();
+    let mut previous_lower = false;
+    for c in name.chars() {
+        if c == '_' {
+            out.push(' ');
+            previous_lower = false;
+            continue;
+        }
+        if c.is_ascii_uppercase() && previous_lower {
+            out.push(' ');
+        }
+        out.push(c);
+        previous_lower = c.is_ascii_lowercase() || c.is_ascii_digit();
+    }
+    out
+}
+
 /// How many of `WORLDS` are the Course and the parks (the rest are districts; the soak build cycles through them).
 #[cfg_attr(not(feature = "soak"), allow(dead_code))]
 pub const PARKS: usize = 8;
@@ -459,4 +532,30 @@ pub fn load_park(name: &str) -> Result<(skate_data::skate_map::SkateMap, Render,
     let bytes = if crate::alloc::park_growth() { crate::alloc::in_window_area(read)? } else { read()? };
     let map = Map::from_pack(&bytes)?;
     Ok((map.sim, map.render, map.pieces))
+}
+
+#[cfg(test)]
+mod extra_world_tests {
+    use super::*;
+
+    #[test]
+    fn dlc_labels_read_like_names() {
+        assert_eq!(label_for("MaloofMoneyCupDLC"), "Maloof Money Cup NYC");
+        assert_eq!(label_for("Zen"), "Zen");
+        assert_eq!(label_for("Fantasy_Plaza"), "Fantasy Plaza");
+        assert_eq!(label_for("DLC"), "DLC");
+    }
+
+    #[test]
+    fn only_new_map_packs_are_extra_worlds() {
+        let dir = std::env::temp_dir().join(format!("skate-extra-maps-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in ["map_StartPark.pak", "map_zen.pak", "map_Zen2.pak", "map_.pak", "map_bad name.pak", "sim.pak", "map_Zen.idx"] {
+            std::fs::write(dir.join(f), b"").unwrap();
+        }
+        let mut found = extra_map_names(dir.to_str().unwrap());
+        found.sort();
+        assert_eq!(found, ["Zen2", "zen"]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }

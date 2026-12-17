@@ -9,7 +9,7 @@ export RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-stable}"   # the repository pins ni
 export RUSTFLAGS="-C link-arg=-L$STUBS ${RUSTFLAGS:-}"
 cargo zigbuild --release --target aarch64-unknown-linux-gnu.2.28 -p skate-vita --features r36s
 install -D target/aarch64-unknown-linux-gnu/release/skate-vita portmaster/skate3/skate3.aarch64
-python3 -m ziglang objcopy --strip-all portmaster/skate3/skate3.aarch64 || true
+python3 -m ziglang objcopy --strip-all portmaster/skate3/skate3.aarch64 portmaster/skate3/skate3.aarch64.stripped && mv portmaster/skate3/skate3.aarch64.stripped portmaster/skate3/skate3.aarch64
 mkdir -p dist && rm -f dist/skate3-r36s.zip
 (cd portmaster && zip -r ../dist/skate3-r36s.zip "Skate 3.sh" skate3 -x 'skate3/skatevita/*' >/dev/null)
 echo "built dist/skate3-r36s.zip"
