@@ -67,7 +67,9 @@ pub fn init() {
     use vgl::*;
     use vita_platform::sdl::*;
     unsafe {
-        if SDL_Init(SDL_INIT_VIDEO) != 0 {
+        // SDL_Init(flags) is SDL_InitSubSystem(flags). Through the shared lock: the sim thread may be starting the game
+        // controller at this moment (see `init_subsystem`).
+        if init_subsystem(SDL_INIT_VIDEO) != 0 {
             panic!("SDL_Init failed: {}", error());
         }
         SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);

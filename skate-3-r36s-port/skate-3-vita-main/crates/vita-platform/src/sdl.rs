@@ -68,6 +68,17 @@ pub struct SDL_AudioSpec {
     pub userdata: *mut c_void,
 }
 
+/// Starts SDL subsystems one caller at a time. SDL2's start-up is not thread-safe, and two threads start it at once:
+/// the main thread starts video while the sim thread starts the game controller. On Linux both paths load libudev
+/// through `SDL_UDEV_Init`, which publishes its state before the library's functions are resolved, so the thread that
+/// comes second can call a null function pointer (a crash at address 0 right after launch, seen on the RG34XX SP).
+/// Every `SDL_Init` / `SDL_InitSubSystem` call goes through here.
+pub fn init_subsystem(flags: u32) -> c_int {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one_at_a_time = LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    unsafe { SDL_InitSubSystem(flags) }
+}
+
 #[link(name = "SDL2")]
 unsafe extern "C" {
     pub fn SDL_Init(flags: u32) -> c_int;
