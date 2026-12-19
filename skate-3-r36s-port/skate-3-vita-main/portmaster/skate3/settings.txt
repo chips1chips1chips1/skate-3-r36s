@@ -109,13 +109,16 @@ R3 = R3
 # ======================================================================
 #  Lower values render the 3D scene smaller, then stretch it to the screen.
 #  resolution_scale range: 0.25 to 1.0. Out-of-range numbers are clamped.
-#  fps_cap: 0 = uncapped (default), 30 = steady 30 fps, 60 = 60 fps with v-sync.
+#  fps_cap: 0 = no extra limit (default), 30 = steady 30 fps. It only paces the game; v-sync is the vsync line below.
 resolution_scale = 0.85
 fps_cap = 0
 
-#  smooth_time: 1 = show motion on a steadied clock, which feels smoother when frame times jump around (default).
-#  0 = off.
-smooth_time = 1
+#  vsync: 1 = the game waits for the screen when showing each frame, so frames arrive evenly (default, smoothest).
+#  0 = off: frame rate can go higher but the picture may tear and feel choppy.
+vsync = 1
+
+#  smooth_time: 0 = off (default). 1 = show motion on a steadied clock; try it only if motion feels uneven.
+smooth_time = 0
 
 # ======================================================================
 #  OPTIONAL SPEED-UPS (each off by default; they trade a little picture quality for speed)

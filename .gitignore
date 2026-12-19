@@ -10,3 +10,5 @@ target/
 *.idx
 Skate3-MakePort-error.log
 *.log
+log.txt
+buildlog.txt

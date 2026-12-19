@@ -4,6 +4,8 @@ An unofficial R36S adaptation of [skate-3-vita](https://github.com/irolup/skate-
 
 This project builds a native R36S version of the port using game data converted from your own Xbox 360 copy of Skate 3. **You must supply your own game ISO.** No game ISOs or copyrighted game data are included.
 
+O arquivo README em português (README.pt-BR.md) também está disponível.
+
 ## What's new in v0.3
 
 - **Proper 4:3 presentation:** UI and visual elements have been adjusted to fit the R36S screen, including backgrounds, loading screens, the minimap, and the trick display.
@@ -107,7 +109,7 @@ The file is read when the game starts. Fully exit and restart Skate 3 after chan
 ### Graphics options
 
 | Setting | Available values | Bundled default |
-|---|---|---|
+|--------|--------|--------|
 | `resolution_scale` | 0.25–1.0 | 0.85 |
 | `fps_cap` | 0–240 | 0 (uncapped) |
 | `smooth_time` | 0 or 1 | 1 |

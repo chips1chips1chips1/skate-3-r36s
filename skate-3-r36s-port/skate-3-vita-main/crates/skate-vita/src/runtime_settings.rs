@@ -15,6 +15,8 @@ pub struct RuntimeSettings {
     pub fps_cap: u32,
     /// Show the world at a steadied clock, so uneven frame times move things evenly (default off).
     pub smooth_time: bool,
+    /// Wait for the screen when showing each frame (default on). Off lets frames through at uneven moments.
+    pub vsync: bool,
     /// Cheaper texture filtering: the nearest mip level, not a blend of two (default off).
     pub cheap_filter: bool,
     /// Half precision colour maths in the world shaders (default off).
@@ -29,6 +31,7 @@ impl Default for RuntimeSettings {
             resolution_scale: 1.0,
             fps_cap: 0,
             smooth_time: false,
+            vsync: true,
             cheap_filter: false,
             low_precision: false,
             texture_skip_mips: 0,
@@ -62,6 +65,7 @@ pub fn parse_settings(text: &str) -> RuntimeSettings {
                 }
             }
             "smooth_time" => cfg.smooth_time = matches!(val, "1" | "true" | "on" | "yes"),
+            "vsync" | "v-sync" => cfg.vsync = !matches!(val.to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no"),
             "texture_filter" => cfg.cheap_filter = matches!(val.to_ascii_lowercase().as_str(), "fast" | "bilinear" | "cheap"),
             "shader_precision" => cfg.low_precision = matches!(val.to_ascii_lowercase().as_str(), "low" | "half" | "fast"),
             "texture_skip_mips" => {
@@ -100,8 +104,8 @@ pub fn current() -> RuntimeSettings {
         Ok(text) => {
             let parsed = parse_settings(&text);
             println!(
-                "settings.txt: resolution_scale={:.2}; fps_cap={}; smooth_time={}; texture_filter={}; shader_precision={}; texture_skip_mips={}",
-                parsed.resolution_scale, parsed.fps_cap, parsed.smooth_time,
+                "settings.txt: resolution_scale={:.2}; fps_cap={}; smooth_time={}; vsync={}; texture_filter={}; shader_precision={}; texture_skip_mips={}",
+                parsed.resolution_scale, parsed.fps_cap, parsed.smooth_time, parsed.vsync,
                 if parsed.cheap_filter { "fast" } else { "full" }, if parsed.low_precision { "low" } else { "full" }, parsed.texture_skip_mips
             );
             parsed

@@ -465,6 +465,13 @@ pub fn run() -> ! {
     let mut quit = false;
     let runtime_cfg = crate::runtime_settings::current();
     vita_render::set_scene_scale(runtime_cfg.resolution_scale);
+    #[cfg(all(feature = "r36s", not(target_os = "vita")))]
+    {
+        if !runtime_cfg.vsync {
+            let accepted = vita_render::set_swap_interval(0);
+            println!("R36S frame pacing: v-sync off by settings.txt ({})", if accepted { "accepted" } else { "rejected" });
+        }
+    }
     let mut last_frame = Instant::now();
     // smooth_time: the world is shown at `view_clock` (seconds after `clock_zero`), which follows the real clock but
     // advances by the typical frame time, so one slow or fast frame does not jerk what is on screen.

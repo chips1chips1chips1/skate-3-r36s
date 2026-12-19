@@ -89,9 +89,11 @@ pub fn init() {
             panic!("SDL_GL_CreateContext failed: {}", error());
         }
         SDL_ShowCursor(0);
-        // Keep rendering uncapped; the device's refresh and the game loop determine throughput.
-        let interval_result = SDL_GL_SetSwapInterval(0);
-        println!("R36S frame pacing: uncapped, swap interval 0 {}", if interval_result == 0 { "accepted" } else { "rejected" });
+        // V-sync on, as in v0.1 and v0.2: the swap waits for the screen, so frames reach it evenly. Frames let through
+        // at uneven moments feel choppy even when the frame rate looks the same. settings.txt `vsync = 0` turns it off
+        // (the game then sets the interval again, see `set_swap_interval`).
+        let interval_result = SDL_GL_SetSwapInterval(1);
+        println!("R36S frame pacing: v-sync, swap interval 1 {}", if interval_result == 0 { "accepted" } else { "rejected" });
         let (mut sw, mut sh) = (640, 480);
         SDL_GL_GetDrawableSize(window, &mut sw, &mut sh);
         // The 3D scene fills the whole screen (4:3 on the R36S's 640 x 480 panel, with a matching projection). The
