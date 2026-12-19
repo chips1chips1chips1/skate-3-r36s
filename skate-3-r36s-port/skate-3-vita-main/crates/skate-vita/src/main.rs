@@ -52,6 +52,7 @@ mod called_trails;
 #[cfg(any(target_os = "vita", feature = "r36s"))]
 mod colour_grade;
 mod settings;
+mod runtime_settings;
 mod career;
 mod progression;
 mod skaters;

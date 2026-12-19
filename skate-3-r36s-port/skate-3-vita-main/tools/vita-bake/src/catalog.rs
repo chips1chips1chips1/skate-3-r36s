@@ -195,7 +195,11 @@ pub fn bake(install: &Path, out: &Path) -> Result<(), String> {
         if files.iter().any(|f| f.path == path) {
             continue;
         }
-        let bytes = std::fs::read(stock.join(format!("{layout}.park"))).map_err(|e| format!("{layout}.park: {e}"))?;
+        // A stock layout the disc conversion did not leave is skipped, not fatal: the rest of the catalogue still bakes.
+        let Some(bytes) = stock_park(&stock, layout) else {
+            println!("  (stock layout {layout}.park not found in {}: skipped)", stock.display());
+            continue;
+        };
         files.push(File { path, bytes });
         parks += 1;
     }
@@ -203,8 +207,10 @@ pub fn bake(install: &Path, out: &Path) -> Result<(), String> {
     for layout in park_worlds.iter().filter_map(|w| w["layout"].as_str()) {
         let path = format!("{DIR}/parks/{layout}.park");
         if !files.iter().any(|f| f.path == path) {
-            let bytes = std::fs::read(stock.join(format!("{layout}.park"))).map_err(|e| format!("{layout}.park: {e}"))?;
-            files.push(File { path, bytes });
+            match stock_park(&stock, layout) {
+                Some(bytes) => files.push(File { path, bytes }),
+                None => println!("  (stock layout {layout}.park not found in {}: skipped)", stock.display()),
+            }
         }
     }
     files.push(File { path: format!("{DIR}/catalog.json"), bytes: serde_json::to_vec(&slim).map_err(|e| e.to_string())? });
@@ -216,6 +222,20 @@ pub fn bake(install: &Path, out: &Path) -> Result<(), String> {
     std::fs::write(out.join("catalog.pak.idx"), vita_pack::files::encode_index(&pack[24..56], &index)).map_err(|e| e.to_string())?;
     println!("{}: {} items, {} files, {} KiB", out.join("catalog.pak").display(), items.len(), files.len(), pack.len() / 1024);
     Ok(())
+}
+
+/// A stock layout's `.park` bytes. The name in the world and template tables is matched to the file without regard to
+/// letter case (the disc's file names and those tables do not always agree, and Linux file names are case-sensitive).
+fn stock_park(stock: &Path, layout: &str) -> Option<Vec<u8>> {
+    let wanted = format!("{layout}.park");
+    if let Ok(bytes) = std::fs::read(stock.join(&wanted)) {
+        return Some(bytes);
+    }
+    std::fs::read_dir(stock)
+        .ok()?
+        .filter_map(Result::ok)
+        .find(|entry| entry.file_name().to_string_lossy().eq_ignore_ascii_case(&wanted))
+        .and_then(|entry| std::fs::read(entry.path()).ok())
 }
 
 /// The markers the model-less items name: per indicator row its spline (power-basis segments) and ribbon style; and

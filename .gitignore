@@ -1,0 +1,12 @@
+# Build output and anything made from a retail disc must never be committed
+Skate 3 Port/
+Skate3_port_ready/
+game_data/
+dist/
+target/
+*.iso
+*.xex
+*.pak
+*.idx
+Skate3-MakePort-error.log
+*.log

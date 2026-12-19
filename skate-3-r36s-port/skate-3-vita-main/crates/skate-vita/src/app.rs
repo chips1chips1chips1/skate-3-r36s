@@ -59,22 +59,36 @@ fn mount_trick_guide() -> bool {
     }
 }
 
-/// The loading screen's background: the LiveArea picture (`static/sce_sys/pic0.png`, 960 x 544), as opaque RGBA
-/// with the bottom row first.
-fn loading_background() -> Result<Vec<u8>, String> {
-    let mut decoder = png::Decoder::new(&include_bytes!("../../../static/sce_sys/pic0.png")[..]);
-    decoder.set_transformations(png::Transformations::EXPAND);
+/// The startup picture: `title.png` next to the game (the player's own, never shipped) or else the plain backdrop.
+fn loading_background() -> Result<(u32, u32, Vec<u8>), String> {
+    if let Ok(bytes) = std::fs::read("title.png") {
+        match decode_picture(&bytes) {
+            Ok(picture) => return Ok(picture),
+            Err(e) => println!("title.png: {e}"),
+        }
+    }
+    decode_picture(BACKDROP_PNG)
+}
+
+/// The 4:3 backdrop behind the loading screens.
+const BACKDROP_PNG: &[u8] = include_bytes!("../../../static/r36s/loading_navy.png");
+const BACKDROP: &str = "loading-backdrop";
+
+/// An 8-bit RGB or RGBA PNG, 4:3 or 960 x 544, as opaque RGBA with the bottom row first.
+fn decode_picture(png_bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
+    let mut decoder = png::Decoder::new(png_bytes);
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = decoder.read_info().map_err(|e| e.to_string())?;
     let mut buf = vec![0; reader.output_buffer_size()];
     let info = reader.next_frame(&mut buf).map_err(|e| e.to_string())?;
     let (w, h) = (info.width as usize, info.height as usize);
-    if (w, h) != (math::WIDTH as usize, math::HEIGHT as usize) {
-        return Err(format!("pic0.png is {w} x {h}, not the screen's size"));
+    if (w, h) != (math::WIDTH as usize, math::HEIGHT as usize) && (w * 3 != h * 4 || w > 2048) {
+        return Err(format!("{w} x {h}: it must be 4:3 (640 x 480 or 960 x 720)"));
     }
     let channels = match info.color_type {
         png::ColorType::Rgb => 3,
         png::ColorType::Rgba => 4,
-        other => return Err(format!("pic0.png: unexpected colour type {other:?}")),
+        other => return Err(format!("unexpected colour type {other:?}")),
     };
     let mut rgba = Vec::with_capacity(w * h * 4);
     for y in (0..h).rev() {
@@ -82,11 +96,11 @@ fn loading_background() -> Result<Vec<u8>, String> {
             rgba.extend_from_slice(&[px[0], px[1], px[2], 255]);
         }
     }
-    Ok(rgba)
+    Ok((w as u32, h as u32, rgba))
 }
 
 /// The loading circle at the bottom right: a ring whose bright head turns once a second, its tail fading.
-/// The whole screen black (under the retail loading screen), in the menus' stage space.
+/// The whole screen black (behind the customisation preview while it loads), in the menus' stage space.
 fn draw_black(apt: &mut vita_render::apt::Apt) {
     use skate_ui::fe::apt_scene::{Draw, Fill, Vertex};
     let v = |x: f32, y: f32| Vertex { position: [x, y], uv: [0.0, 0.0] };
@@ -280,6 +294,10 @@ pub fn run() -> ! {
     let mut zombie_grade: Option<Option<vita_render::scene::Grade>> = None;
     let mut teleporter_buttons: u16 = 0;
     let started = Instant::now();
+    {
+        let q = crate::runtime_settings::current();
+        vita_render::set_quality(q.cheap_filter, q.low_precision, q.texture_skip_mips);
+    }
     let mut scene = Scene::new(&course::mesh(&live::course_surfaces()));
     let mut streamer = crate::district_stream::Streamer::default();
     // The scene draw's passes, logged every 10 s.
@@ -344,8 +362,16 @@ pub fn run() -> ! {
 
     let mut screen = if AUTOPLAY { Screen::Playing } else { Screen::Loading };
     // The loading screen's background, rows bottom first like a frame read back (`Apt::draw_screen`).
+    match decode_picture(BACKDROP_PNG) {
+        Ok((w, h, rgba)) => apt.add_texture(BACKDROP, w, h, &rgba),
+        Err(e) => println!("loading backdrop: {e}"),
+    }
+    let mut loading_4_3 = false;
     match loading_background() {
-        Ok(rgba) => apt.add_texture(LOADING_BACKGROUND, math::WIDTH as u32, math::HEIGHT as u32, &rgba),
+        Ok((w, h, rgba)) => {
+            loading_4_3 = w * 3 == h * 4;
+            apt.add_texture(LOADING_BACKGROUND, w, h, &rgba);
+        }
         Err(e) => println!("loading screen background: {e}"),
     }
     let mut menus = Menus { cursors: [0; 3], world, replay: 0, replay_request: None };
@@ -437,7 +463,13 @@ pub fn run() -> ! {
     let mut stats = Stats::default();
     let mut line_peak = 0.0f32;
     let mut quit = false;
+    let runtime_cfg = crate::runtime_settings::current();
+    vita_render::set_scene_scale(runtime_cfg.resolution_scale);
     let mut last_frame = Instant::now();
+    // smooth_time: the world is shown at `view_clock` (seconds after `clock_zero`), which follows the real clock but
+    // advances by the typical frame time, so one slow or fast frame does not jerk what is on screen.
+    let clock_zero = Instant::now();
+    let (mut view_clock, mut typical_dt) = (0.0f64, 1.0f64 / 60.0);
     // The world whose textures are still uploading: (world, since, upload time so far).
     let mut uploading: Option<(usize, Instant, Duration)> = None;
     while !quit {
@@ -479,7 +511,8 @@ pub fn run() -> ! {
                     | Screen::Settings { .. }
                     | Screen::Controls { .. }
                     | Screen::Calibration { .. }
-            );
+                    | Screen::Replay
+            ) || teleporters.asking(); // a Yes / No popup over play is a menu too
             let section = if menu_active {
                 vita_platform::layout::Section::Menu
             } else {
@@ -490,6 +523,21 @@ pub fn run() -> ! {
         let pad = vita::pad();
         let pressed = buttons.pressed(pad.buttons);
         let frame_dt = (frame_start - prev_frame).as_secs_f32().min(0.1);
+        let view_now = if runtime_cfg.smooth_time {
+            let real = (frame_start - clock_zero).as_secs_f64();
+            typical_dt += (f64::from(frame_dt).clamp(0.001, 0.1) - typical_dt) * 0.1;
+            view_clock += typical_dt;
+            view_clock += (real - view_clock) * 0.05;
+            if (real - view_clock).abs() > 0.1 {
+                view_clock = real;
+            }
+            clock_zero + Duration::from_secs_f64(view_clock.max(0.0))
+        } else {
+            frame_start
+        };
+        let interval_us = (frame_start - prev_frame).as_micros() as u64;
+        stats.dt_min_us = stats.dt_min_us.min(interval_us);
+        stats.dt_max_us = stats.dt_max_us.max(interval_us);
         // The district streamer's time this frame (uploads and drops), and when the world's drawing started, its
         // scene draw started and ended, for the RENDER line's split of the main thread's frame.
         let mut stream_us = 0u64;
@@ -1271,7 +1319,7 @@ pub fn run() -> ! {
                         };
                     }
                 }
-            } else if let Some((index, alpha, hold)) = pick(&s.frames, Instant::now()) {
+            } else if let Some((index, alpha, hold)) = pick(&s.frames, view_now) {
                 let entry = &s.frames[index];
                 lab::copy_snapshot(&mut a, &entry.previous);
                 lab::copy_snapshot(&mut b, &entry.current);
@@ -1479,10 +1527,16 @@ pub fn run() -> ! {
                 _ => None,
             };
             if fe_menus.loading_covered() {
-                // The retail loading screen (FE 52) is up, or the fader black around it: black under the menus.
-                draw_black(&mut apt);
+                // The retail loading screen (FE 52) is up, or the fader around it: our 4:3 backdrop under the menus.
+                vita_render::set_ui_area(vita_render::UiArea::Full);
+                apt.draw_screen(BACKDROP);
+                vita_render::set_ui_area(vita_render::UiArea::Band);
             } else if loading_view {
+                if loading_4_3 {
+                    vita_render::set_ui_area(vita_render::UiArea::Full);
+                }
                 apt.draw_screen(LOADING_BACKGROUND);
+                vita_render::set_ui_area(vita_render::UiArea::Band);
                 if !fe_menus.loading_screen() {
                     draw_spinner(&mut gfx, started.elapsed().as_secs_f32());
                 }
@@ -1703,7 +1757,9 @@ pub fn run() -> ! {
                 m.advance();
             }
             // Open over the pause menu, or its outro over the game; the controller glyphs its prompts leave to us.
+            apt.hide_backdrops = fe_menus.loading_covered();
             let fe_glyphs = fe_menus.draw(&mut apt);
+            apt.hide_backdrops = false;
             let icons: Vec<_> = fe_glyphs
                 .iter()
                 .filter_map(|(name, [x, y, w, h])| crate::button_icons::Icon::of(name).map(|icon| crate::button_icons::draw(icon, *x, *y, w.min(*h))))
@@ -1737,7 +1793,10 @@ pub fn run() -> ! {
                 if let Some(m) = &mut marker {
                     m.draw_dissolve(&marker_view);
                 }
+                // The trick and score display sits bottom left.
+                vita_render::set_ui_area(vita_render::UiArea::Bottom);
                 retail.draw(&mut apt);
+                vita_render::set_ui_area(vita_render::UiArea::Band);
                 if let Some(m) = &mut meter {
                     if m.frame(&if settings.manual_meter { manual_view } else { Default::default() }) {
                         m.draw(&mut apt);
@@ -1748,7 +1807,9 @@ pub fn run() -> ! {
                 }
                 if let (Some(m), Some((player, forward))) = (&mut minimap, minimap_view) {
                     if m.frame(frame_dt, settings.minimap, player, forward, &called_positions) {
+                        vita_render::set_ui_area(vita_render::UiArea::Top);
                         m.draw(&mut apt);
+                        vita_render::set_ui_area(vita_render::UiArea::Band);
                     } else {
                         println!("minimap off: script error");
                         minimap = None;
@@ -1757,7 +1818,9 @@ pub fn run() -> ! {
                 if settings.trick_analyzer {
                     if let Some(a) = &mut analyzer {
                         if a.frame(&score_view) {
+                            vita_render::set_ui_area(vita_render::UiArea::Bottom);
                             a.draw(&mut apt);
+                            vita_render::set_ui_area(vita_render::UiArea::Band);
                         } else {
                             println!("trick analyzer off: script error");
                             analyzer = None;
@@ -1805,7 +1868,17 @@ pub fn run() -> ! {
                 (stats.cpu_max_us, stats.stream_at_max_us) = (cpu_us, stream_us);
             }
             stats.gaps += u32::from(frame_start - prev_frame > Duration::from_millis(20));
+            let swap_started = Instant::now();
             vita_render::swap(fe_menus.keyboard_running());
+            stats.swap_us_sum += swap_started.elapsed().as_micros() as u64;
+            if runtime_cfg.fps_cap > 0 {
+                let target_frame = Duration::from_secs_f64(1.0 / f64::from(runtime_cfg.fps_cap));
+                if let Some(rem) = target_frame.checked_sub(frame_start.elapsed()) {
+                    if rem >= Duration::from_millis(1) {
+                        std::thread::sleep(rem);
+                    }
+                }
+            }
         }
         stats.frame(&info);
     }
@@ -2356,7 +2429,7 @@ impl Overlay<'_> {
             g.rect(736.0, top + 22.0, 200.0, 4.0, SHADE);
             g.rect(736.0, top + 22.0, 200.0 * left, 4.0, YELLOW);
         }
-        shadow(g, 24.0, 506.0, 2.0, WHITE, &format!("SCORE {}", hud::points(score.total)));
+        shadow(g, 24.0, 520.0, 2.0, WHITE, &format!("SCORE {}", hud::points(score.total)));
     }
 
     fn menu(&self, g: &mut Gfx, s: &Shared) {
@@ -2446,6 +2519,7 @@ struct Stats {
     seconds: u64,
     frames: u32,
     cpu_us_sum: u64,
+    swap_us_sum: u64,
     holds: u32,
     holds_total: u64,
     fps: f32,
@@ -2455,6 +2529,9 @@ struct Stats {
     /// This second: frames shown more than 20 ms after the last (a visible stutter), the slowest frame's CPU time
     /// and the part of it the district streamer took (uploads and drops).
     gaps: u32,
+    /// This second's shortest and longest time between frame starts (a steady game has them close together).
+    dt_min_us: u64,
+    dt_max_us: u64,
     cpu_max_us: u64,
     stream_at_max_us: u64,
     /// This second's main thread frames split (sums): before the world (input, shared state, HUD and menus), the
@@ -2471,21 +2548,24 @@ impl Stats {
             self.fps = self.frames as f32 / elapsed.as_secs_f32();
             self.cpu_ms = self.cpu_us_sum as f32 / 1000.0 / self.frames.max(1) as f32;
             println!(
-                "RENDER fps={:.1} cpu_ms={:.2} holds={} draws={} culled={} sim_ms={:.1} sim_max_ms={:.1} dropped={} world={} state={} gaps={} cpu_max_ms={:.1} stream_at_max_ms={:.1}",
-                self.fps, self.cpu_ms, self.holds, self.draws.0, self.draws.1, info.tick_ms, info.tick_max_ms, info.dropped, info.world, info.state,
-                self.gaps, self.cpu_max_us as f32 / 1000.0, self.stream_at_max_us as f32 / 1000.0
+                "RENDER fps={:.1} cpu_ms={:.2} swap_ms={:.2} holds={} draws={} culled={} sim_ms={:.1} sim_max_ms={:.1} dropped={} world={} state={} gaps={} cpu_max_ms={:.1} stream_at_max_ms={:.1} dt_ms={:.1}-{:.1}",
+                self.fps, self.cpu_ms, self.swap_us_sum as f32 / 1000.0 / self.frames.max(1) as f32, self.holds, self.draws.0, self.draws.1, info.tick_ms, info.tick_max_ms, info.dropped, info.world, info.state,
+                self.gaps, self.cpu_max_us as f32 / 1000.0, self.stream_at_max_us as f32 / 1000.0,
+                self.dt_min_us.min(self.dt_max_us) as f32 / 1000.0, self.dt_max_us as f32 / 1000.0
             );
             if self.parts_frames > 0 {
                 let ms = |i: usize| self.parts_us[i] as f32 / 1000.0 / self.parts_frames as f32;
                 println!("MAIN ms/frame: before the world {:.2}, world prep {:.2}, streamer {:.2}, scene draw {:.2}, after {:.2}", ms(0), ms(1), ms(2), ms(3), ms(4));
             }
             (self.gaps, self.cpu_max_us, self.stream_at_max_us, self.parts_us, self.parts_frames) = (0, 0, 0, [0; 5], 0);
+            (self.dt_min_us, self.dt_max_us) = (u64::MAX, 0);
             self.seconds += 1;
             if self.seconds % 10 == 0 {
                 self.log_heap(info.animation_bytes);
             }
             self.frames = 0;
             self.cpu_us_sum = 0;
+            self.swap_us_sum = 0;
             self.holds = 0;
             self.second = Some(Instant::now());
         }

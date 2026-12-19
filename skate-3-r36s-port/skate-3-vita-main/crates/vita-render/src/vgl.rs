@@ -48,6 +48,7 @@ pub const GL_DEPTH_BUFFER_BIT: GLbitfield = 0x0000_0100;
 pub const GL_ELEMENT_ARRAY_BUFFER: GLenum = 0x8893;
 pub const GL_LINEAR: GLint = 0x2601;
 pub const GL_LINEAR_MIPMAP_LINEAR: GLint = 0x2703;
+pub const GL_LINEAR_MIPMAP_NEAREST: GLint = 0x2701;
 pub const GL_TEXTURE_WRAP_S: GLenum = 0x2802;
 pub const GL_TEXTURE_WRAP_T: GLenum = 0x2803;
 pub const GL_REPEAT: GLint = 0x2901;

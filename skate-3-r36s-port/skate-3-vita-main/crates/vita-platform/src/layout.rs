@@ -1,4 +1,4 @@
-//! The R36S button layout: which console button gives which game button, read from `controls.txt` (the file's own
+//! The R36S button layout: which console button gives which game button, read from `settings.txt` (the file's own
 //! comments are the player's key). Pure logic with no SDL, so it is tested on any machine.
 //!
 //! Supports `[gameplay]` and `[menu]` sections. Each mapping line is `YOUR BUTTON = GAME BUTTON`, or
@@ -192,8 +192,23 @@ pub struct Layout {
     pub menu: ModeLayout,
 }
 
-/// The layout file written on first start and shipped with the port: the player's key to every line.
-pub const DEFAULT_FILE: &str = include_str!("../../../portmaster/skate3/controls.txt");
+/// The combined settings file written on first start and shipped with the port.
+pub const DEFAULT_FILE: &str = include_str!("../../../portmaster/skate3/settings.txt");
+
+/// The text of a layout file however an editor saved it: UTF-8 with or without a byte order mark, UTF-16 (Notepad's
+/// "Unicode"), or an older code page (accented letters in notes are lost; the lines themselves are plain ASCII).
+pub fn decode(bytes: &[u8]) -> String {
+    let utf16 = |rest: &[u8], read: fn([u8; 2]) -> u16| {
+        let units: Vec<u16> = rest.chunks_exact(2).map(|c| read([c[0], c[1]])).collect();
+        String::from_utf16_lossy(&units)
+    };
+    match bytes {
+        [0xFF, 0xFE, rest @ ..] => utf16(rest, u16::from_le_bytes),
+        [0xFE, 0xFF, rest @ ..] => utf16(rest, u16::from_be_bytes),
+        [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
+        _ => String::from_utf8_lossy(bytes).into_owned(),
+    }
+}
 
 impl Layout {
     pub fn for_section(&self, section: Section) -> &ModeLayout {
@@ -238,6 +253,15 @@ impl Layout {
                 continue;
             }
 
+            // The shared settings file also contains renderer options; the button parser ignores them.
+            if line.split_once('=').is_some_and(|(key, _)| {
+                ["resolution_scale", "render_scale", "res_scale", "fps_cap", "frame_cap", "max_fps", "smooth_time", "texture_filter", "shader_precision", "texture_skip_mips"]
+                    .iter()
+                    .any(|name| key.trim().eq_ignore_ascii_case(name))
+            }) {
+                continue;
+            }
+
             match current {
                 Section::Gameplay => {
                     gameplay.apply_line(number, line, &mut warnings);
@@ -270,6 +294,19 @@ mod tests {
             h[*b as usize] = true;
         }
         h
+    }
+
+    #[test]
+    fn a_file_saved_by_any_editor_reads_the_same() {
+        let text = "[menu]\r\nA = B\r\n";
+        let utf16: Vec<u8> = [0xFF, 0xFE].into_iter().chain(text.encode_utf16().flat_map(u16::to_le_bytes)).collect();
+        let marked = [&[0xEF, 0xBB, 0xBF][..], text.as_bytes()].concat();
+        let code_page = [&b"# bot\xe3o\r\n"[..], text.as_bytes()].concat();
+        for bytes in [utf16, marked, code_page] {
+            let (layout, warnings) = Layout::parse(&decode(&bytes));
+            assert!(warnings.is_empty(), "{warnings:?}");
+            assert_eq!(layout.menu.apply(&held(&[Phys::A])), sce::CIRCLE);
+        }
     }
 
     #[test]

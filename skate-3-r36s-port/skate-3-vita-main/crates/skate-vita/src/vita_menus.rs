@@ -537,7 +537,7 @@ mod tests {
     fn the_vita_layout_and_settings_round_trip() {
         let mut data = data();
         let (mut sub, mut titles) = (Vec::new(), vec!["T".to_owned(); 3]);
-        customize(Customize { data: &mut data, sub_options: &mut sub, settings_titles: &mut titles }, &worlds());
+        customize(Customize { data: &mut data, sub_options: &mut sub, settings_titles: &mut titles, teleports: None }, &worlds());
         let mode = data.mode(MODE).unwrap();
         assert_eq!(mode.tabs[0].items, [CHALLENGE_MAP, MY_CAREER_TEAM, RESUME_CAREER, FREE_PLAY_OPTIONS, SKATE_WITH, SKATE_PROFILE]);
         assert_eq!(mode.tabs[3].items, [GAME_SETTINGS, EXTRAS, QUIT]);

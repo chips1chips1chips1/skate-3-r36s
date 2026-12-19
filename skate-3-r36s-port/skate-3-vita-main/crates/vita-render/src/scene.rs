@@ -74,6 +74,14 @@ impl ParkProgram {
     }
 
     fn with_vertex(name: &str, vertex: &CStr, fragment: &CStr, masked: bool, placed: bool) -> Self {
+        // Half precision colour maths (settings.txt shader_precision = low): the shader's own define.
+        #[cfg(feature = "r36s")]
+        let low = std::ffi::CString::new(format!("#define LOW_PRECISION\n{}", fragment.to_string_lossy())).ok();
+        #[cfg(feature = "r36s")]
+        let fragment = match (&low, crate::quality().1) {
+            (Some(text), true) => text.as_c_str(),
+            _ => fragment,
+        };
         let program = Program::new(name, vertex, fragment, &[c"aPosition", c"aUv", c"aLightmapUv"]);
         let p = Self {
             model: placed.then(|| program.uniform(c"model")),
@@ -205,10 +213,10 @@ impl SkinProgram {
             mode: program.uniform(c"mode"),
             sh: program.uniform(c"sh"),
             eye: program.uniform(c"eye"),
-            tone: program.uniform(c"tone"),
-            decal_u: program.uniform(c"decalU"),
-            decal_v: program.uniform(c"decalV"),
-            decal_mode: program.uniform(c"decalMode"),
+            tone: program.uniform_optional(c"tone"),
+            decal_u: program.uniform_optional(c"decalU"),
+            decal_v: program.uniform_optional(c"decalV"),
+            decal_mode: program.uniform_optional(c"decalMode"),
             program,
         };
         unsafe {
@@ -1350,11 +1358,21 @@ impl Scene {
             &self.skin_fade.program,
             &self.ped.program,
         ];
+        // The grade is the identity almost always: the park shaders then skip its matrix maths (same picture).
+        let identity_rows = [[1.0f32, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]];
+        let is_identity = g.near.iter().chain(&g.far).enumerate().all(|(i, row)| {
+            row.iter().zip(&identity_rows[i % 3]).all(|(a, b)| (a - b).abs() < 1e-6)
+        });
         unsafe {
             for p in programs {
                 glUseProgram(p.id);
                 glUniform4fv(p.uniform(c"grade"), 6, rows.as_ptr());
                 glUniform2f(p.uniform(c"gradeDepth"), depth[0], depth[1]);
+            }
+            #[cfg(feature = "r36s")]
+            for p in [&self.park.program, &self.park_mask.program] {
+                glUseProgram(p.id);
+                glUniform1f(p.uniform(c"gradeOn"), if is_identity { 0.0 } else { 1.0 });
             }
         }
     }
@@ -1786,13 +1804,17 @@ pub(crate) fn upload_texture(t: &Texture) -> GLuint {
         glGenTextures(1, &mut id);
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, id);
-        let mipmapped = t.mips.len() > 1;
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, if mipmapped { GL_LINEAR_MIPMAP_LINEAR } else { GL_LINEAR });
+        let (cheap_filter, _, skip) = crate::quality();
+        // Big textures (over 256, so never a lightmap) can leave out their largest levels: less memory and bandwidth.
+        let skip = if t.width.max(t.height) > 256 && t.mips.len() > skip as usize + 1 { skip as usize } else { 0 };
+        let mipmapped = t.mips.len() - skip > 1;
+        let min_filter = if cheap_filter { GL_LINEAR_MIPMAP_NEAREST } else { GL_LINEAR_MIPMAP_LINEAR };
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, if mipmapped { min_filter } else { GL_LINEAR });
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-        let (mut w, mut h) = (GLsizei::from(t.width), GLsizei::from(t.height));
-        for (level, data) in t.mips.iter().enumerate() {
+        let (mut w, mut h) = ((GLsizei::from(t.width) >> skip).max(1), (GLsizei::from(t.height) >> skip).max(1));
+        for (level, data) in t.mips.iter().skip(skip).enumerate() {
             match t.format {
                 Format::Rgba8 => glTexImage2D(GL_TEXTURE_2D, level as GLint, GL_RGBA as GLint, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, data.as_ptr().cast()),
                 Format::Dxt1 | Format::Dxt5 => {

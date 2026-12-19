@@ -1,5 +1,5 @@
 # ======================================================================
-#  SKATE 3 R36S - BUTTON LAYOUT
+#  SKATE 3 R36S - BUTTON LAYOUT & RENDER SETTINGS
 # ======================================================================
 #  This file is read every time the game starts. Open it with any text
 #  editor (Notepad is fine), change what you want, save it, and start
@@ -24,7 +24,7 @@
 #    L2  R2                the triggers
 #    START  SELECT         the two small buttons
 #    UP  DOWN  LEFT  RIGHT the D-pad
-#    L3  R3                stick clicks 
+#    L3  R3                stick clicks
 #
 #  GAME BUTTONS (the right side of a line)
 #    A  B  X  Y            Xbox face buttons (A = confirm in menus)
@@ -103,3 +103,26 @@ RIGHT = RIGHT
 # Stick clicks
 L3 = L3
 R3 = R3
+
+# ======================================================================
+#  3D RENDER RESOLUTION & FRAME CAP
+# ======================================================================
+#  Lower values render the 3D scene smaller, then stretch it to the screen.
+#  resolution_scale range: 0.25 to 1.0. Out-of-range numbers are clamped.
+#  fps_cap: 0 = uncapped (default), 30 = steady 30 fps, 60 = 60 fps with v-sync.
+resolution_scale = 0.85
+fps_cap = 0
+
+#  smooth_time: 1 = show motion on a steadied clock, which feels smoother when frame times jump around (default).
+#  0 = off.
+smooth_time = 1
+
+# ======================================================================
+#  OPTIONAL SPEED-UPS (each off by default; they trade a little picture quality for speed)
+# ======================================================================
+#  texture_filter = fast / full     nearest texture sharpness level instead of a blend of two (fast = default)
+#  shader_precision = low / full    half precision colour maths in the world shaders (low = default)
+#  texture_skip_mips = 1      leave out the biggest level of big textures: softer up close, less memory (0-2)
+texture_filter = fast
+shader_precision = low
+texture_skip_mips = 1

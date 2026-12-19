@@ -85,6 +85,16 @@ done_bake=""
 [ -f "$OUT/.complete-full" ] && done_bake=1
 [ "$WANT" = quick ] && [ -f "$OUT/.complete-quick" ] && done_bake=1
 [ "$(cat "$OUT/.dlc-sig" 2>/dev/null || echo none)" = "$DLC_SIG" ] || done_bake=""
+# The packs a full bake leaves. A full bake that lacks any of them is not finished, whatever stamp it carries (a pack that
+# failed to bake is skipped by "|| true" below, so the stamp alone cannot be trusted).
+FULL_PAKS="district_Industrial.pak district_University.pak district_DownTown.pak props.pak living.pak sound.pak ambience.pak trickguide.pak catalog.pak cas.pak"
+missing_paks() { local p; for p in $FULL_PAKS; do [ -f "$OUT/$p" ] || printf ' %s' "$p"; done; return 0; }
+if [ "$WANT" = full ] && [ -n "$(missing_paks)" ]; then
+  if [ -n "$done_bake" ]; then echo "the earlier bake is missing:$(missing_paks): baking again (packs already baked are kept)"; fi
+  done_bake=""
+fi
+# v0.3 unlocks Skate School on the Challenge Map. That list is stored in ui.pak, so an older one is baked again.
+if [ ! -f "$OUT/.ui-v03" ]; then rm -f "$OUT/ui.pak"; done_bake=""; fi
 convert_all() {
 prev_sig="$(cat "$G/prepared/.dlc-sig" 2>/dev/null || echo none)"
 if [ -d "$G/prepared" ] && [ "$prev_sig" != "$DLC_SIG" ]; then
@@ -145,6 +155,7 @@ bake() { local pak="$1"; shift; if [ -f "$OUT/$pak" ]; then echo "$pak: already 
 bake sim.pak       sim    "$INSTALL/assets" "$OUT"
 bake skater.pak    skater "$INSTALL/assets/private/skater.glb" "$OUT"
 bake ui.pak        ui     "$INSTALL/assets" "$OUT" "$G/ui-screens"
+touch "$OUT/.ui-v03"
 bake map_StartPark.pak maps "$INSTALL" "$OUT"
 if [ -n "$DLC_DIR" ]; then
   EXTRA_MAPS="$(python3 - "$INSTALL/maps" <<'PY'
@@ -161,7 +172,7 @@ PY
   done
 fi
 if [ -z "${QUICK:-}" ]; then
-  bake district_Industrial.pak district "$INSTALL" "$OUT" || true
+  if [ -f "$OUT/district_Industrial.pak" ] && [ -f "$OUT/district_University.pak" ] && [ -f "$OUT/district_DownTown.pak" ]; then echo "district packs: already baked"; else rm -f "$OUT/district_Industrial.pak" "$OUT/district_University.pak" "$OUT/district_DownTown.pak"; bake district_Industrial.pak district "$INSTALL" "$OUT" || exit 1; fi
   bake props.pak       props      "$INSTALL" "$OUT" || true
   bake living.pak      living     "$INSTALL" "$OUT" || true
   bake sound.pak       audio      "$INSTALL/assets/private/audio" "$OUT" || true
@@ -172,7 +183,13 @@ if [ -z "${QUICK:-}" ]; then
 fi
 
   echo "$DLC_SIG" > "$OUT/.dlc-sig"
-  touch "$OUT/.complete-$WANT"
+  if [ "$WANT" = full ] && [ -n "$(missing_paks)" ]; then
+    echo
+    echo "WARNING: these packs did not bake:$(missing_paks)"
+    echo "The port is built without them. Run this again to retry; the temporary files are kept so the retry is quicker."
+  else
+    touch "$OUT/.complete-$WANT"
+  fi
 }
 if [ -n "$done_bake" ]; then
   echo
@@ -185,13 +202,19 @@ fi
 step "6/7 build the game binary"
 # Always run the build: cargo only recompiles what changed, so this is quick when nothing did.
 command -v cargo-zigbuild >/dev/null || pip_install ziglang cargo-zigbuild
-RUSTUP_TOOLCHAIN=stable bash tools/r36s/build.sh || true
+python3 tools/r36s/check_symbols.py || exit 1
+# Do not let a binary from an older build make a failed compile look successful.
+rm -f portmaster/skate3/skate3.aarch64
+if ! RUSTUP_TOOLCHAIN=stable bash tools/r36s/build.sh; then
+  echo "ERROR: the R36S binary build failed. Read the compiler errors above; no port was assembled."
+  exit 1
+fi
 [ -f portmaster/skate3/skate3.aarch64 ] || { echo "the binary did not build: send me the last lines above"; exit 1; }
 
 step "7/7 assemble the port folder"
 rm -rf "$READY"; mkdir -p "$READY/skate3/skatevita"
 cp "portmaster/Skate 3.sh" "$READY/"
-cp portmaster/skate3/skate3.aarch64 portmaster/skate3/port.json portmaster/skate3/README.md portmaster/skate3/controls.txt "$READY/skate3/"
+cp portmaster/skate3/skate3.aarch64 portmaster/skate3/port.json portmaster/skate3/README.md portmaster/skate3/settings.txt "$READY/skate3/"
 cp "$OUT"/*.pak "$OUT"/*.idx "$READY/skate3/skatevita/" 2>/dev/null || cp "$OUT"/* "$READY/skate3/skatevita/"
 cat > "$READY/START HERE.txt" <<'TXT'
 SKATE 3 ON THE R36S - HOW TO INSTALL
@@ -200,17 +223,19 @@ SKATE 3 ON THE R36S - HOW TO INSTALL
 2. Copy everything that is in THIS folder into it:
      Skate 3.sh      and      the skate3 folder
    Say yes if it asks to merge folders or replace files.
-   (Your button layout is the file  skate3/controls.txt. If you changed it, say NO when asked to replace that one
-    file, or copy your old one back afterwards.)
+   (Your button layout and resolution setting are both in  skate3/settings.txt. Keep a copy before updating if you customized them.)
 3. Put the SD card back in the console, restart EmulationStation, and start "Skate 3" from the Ports menu.
 
-CHANGING BUTTONS: open  ports/skate3/controls.txt  in Notepad. The file explains itself.
+BUTTONS AND RESOLUTION: open  ports/skate3/settings.txt  in Notepad. The button sections are unchanged; resolution_scale at the bottom accepts 0.25 through 1.0. Lower values render the 3D scene smaller and stretch it to the screen; out-of-range values are clamped. Rendering is uncapped with v-sync off.
 
 If it does not start, send the file  ports/skate3/log.txt  to whoever is helping you.
 Your saves and settings live in  ports/skate3/skatevita  - copy that folder somewhere safe before you update.
 TXT
 
-if [ -n "$CLEAN" ]; then
+if [ -n "$CLEAN" ] && [ ! -f "$OUT/.complete-$WANT" ] && [ ! -f "$OUT/.complete-full" ]; then
+  echo
+  echo "(the bake is not complete: the temporary files are kept so a retry does not start from zero)"
+elif [ -n "$CLEAN" ]; then
   step "cleaning up temporary files"
   before=$(du -sm "$G" 2>/dev/null | cut -f1)
   # Only work files: the raw disc files, the converted copy and the menu work folders. The finished packs

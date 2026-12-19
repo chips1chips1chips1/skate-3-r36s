@@ -35,6 +35,11 @@ impl Program {
         }
     }
 
+    /// A uniform that only some of the shaders sharing a Rust struct have: -1 (ignored by GL) is fine, nothing logged.
+    pub fn uniform_optional(&self, name: &CStr) -> GLint {
+        unsafe { glGetUniformLocation(self.id, name.as_ptr()) }
+    }
+
     pub fn uniform(&self, name: &CStr) -> GLint {
         let location = unsafe { glGetUniformLocation(self.id, name.as_ptr()) };
         if location == -1 {

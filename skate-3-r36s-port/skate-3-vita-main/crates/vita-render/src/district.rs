@@ -36,6 +36,8 @@ struct Draw {
     cutoff: Option<f32>,
     min: Vec3,
     max: Vec3,
+    centre: Vec3,
+    radius_sq: f32,
 }
 
 struct MeshGpu {
@@ -134,15 +136,22 @@ impl DistrictGpu {
                 draws: m
                     .draws
                     .iter()
-                    .map(|d| Draw {
-                        first_index: d.first_index,
-                        index_count: d.index_count,
-                        albedo: d.albedo,
-                        lightmap: d.lightmap,
-                        tint: d.color,
-                        cutoff: d.alpha_cutoff,
-                        min: Vec3::from_array(d.bounds_min),
-                        max: Vec3::from_array(d.bounds_max),
+                    .map(|d| {
+                        let min = Vec3::from_array(d.bounds_min);
+                        let max = Vec3::from_array(d.bounds_max);
+                        let half_extent = (max - min) * 0.5;
+                        Draw {
+                            first_index: d.first_index,
+                            index_count: d.index_count,
+                            albedo: d.albedo,
+                            lightmap: d.lightmap,
+                            tint: d.color,
+                            cutoff: d.alpha_cutoff,
+                            min,
+                            max,
+                            centre: (min + max) * 0.5,
+                            radius_sq: half_extent.length_squared(),
+                        }
                     })
                     .collect(),
             });
@@ -259,8 +268,9 @@ impl DistrictGpu {
                                 culled += 1;
                                 continue;
                             }
-                            let centre = (d.min + d.max) * 0.5;
-                            if (d.max - d.min).length() * 0.5 < (centre - eye).length() * SMALL {
+                            // Compare squared sizes to avoid two square roots on every candidate draw.
+                            // This is the same projected-size threshold as radius < distance * SMALL.
+                            if d.radius_sq < (d.centre - eye).length_squared() * (SMALL * SMALL) {
                                 culled += 1;
                                 continue;
                             }

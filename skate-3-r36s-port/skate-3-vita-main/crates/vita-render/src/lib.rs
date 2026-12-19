@@ -24,6 +24,8 @@ pub mod apt;
 pub mod district;
 #[cfg(any(target_os = "vita", feature = "r36s"))]
 mod gl;
+#[cfg(all(feature = "r36s", not(target_os = "vita")))]
+mod scale;
 #[cfg(any(target_os = "vita", feature = "r36s"))]
 pub mod scene;
 #[cfg(any(target_os = "vita", feature = "r36s"))]
@@ -39,7 +41,7 @@ pub mod vgl;
 #[cfg(target_os = "vita")]
 const RAM_THRESHOLD: i32 = 10 * 1024 * 1024;
 
-/// Initializes vitaGL (960 × 544, no MSAA, vsync on). Call once before anything else.
+/// Initializes vitaGL (960 × 544, no MSAA). Call once before anything else.
 #[cfg(target_os = "vita")]
 pub fn init() {
     use vgl::*;
@@ -67,7 +69,9 @@ pub fn init() {
     use vgl::*;
     use vita_platform::sdl::*;
     unsafe {
-        if SDL_Init(SDL_INIT_VIDEO) != 0 {
+        // SDL_Init(flags) is SDL_InitSubSystem(flags). Through the shared lock: the sim thread may be starting the game
+        // controller at this moment (see `init_subsystem`).
+        if init_subsystem(SDL_INIT_VIDEO) != 0 {
             panic!("SDL_Init failed: {}", error());
         }
         SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
@@ -85,13 +89,15 @@ pub fn init() {
             panic!("SDL_GL_CreateContext failed: {}", error());
         }
         SDL_ShowCursor(0);
-        SDL_GL_SetSwapInterval(1);
+        // Keep rendering uncapped; the device's refresh and the game loop determine throughput.
+        let interval_result = SDL_GL_SetSwapInterval(0);
+        println!("R36S frame pacing: uncapped, swap interval 0 {}", if interval_result == 0 { "accepted" } else { "rejected" });
         let (mut sw, mut sh) = (640, 480);
         SDL_GL_GetDrawableSize(window, &mut sw, &mut sh);
         // The 3D scene fills the whole screen (4:3 on the R36S's 640 x 480 panel, with a matching projection). The
         // interface keeps the Vita's 960:544 shape, so it stays undistorted: a 16:9 band across the middle.
-        let (bw, bh) = (sw, (sw * math::HEIGHT / math::WIDTH).min(sh));
-        let (bx, by) = (0, (sh - bh) / 2);
+        let (bw, bh) = (sw, sh);
+        let (bx, by) = (0, 0);
         math::set_aspect(sw as f32 / sh as f32);
         RECTS[0].store(0, Ordering::Relaxed);
         RECTS[1].store(0, Ordering::Relaxed);
@@ -112,6 +118,12 @@ pub fn init() {
         let (vw, vh, vy) = (bw, bh, by);
         println!("R36S display: {sw}x{sh} screen, 3D full screen, interface {vw}x{vh} at y={vy}");
     }
+}
+
+/// Whether SDL accepted a swap interval for the R36S OpenGL context (0 = immediate, 1 = v-sync).
+#[cfg(all(feature = "r36s", not(target_os = "vita")))]
+pub fn set_swap_interval(interval: i32) -> bool {
+    unsafe { vita_platform::sdl::SDL_GL_SetSwapInterval(interval) == 0 }
 }
 
 #[cfg(all(feature = "r36s", not(target_os = "vita")))]
@@ -139,12 +151,46 @@ fn use_rect(first: usize) {
 #[cfg(all(feature = "r36s", not(target_os = "vita")))]
 pub fn scene_viewport() {
     CLEARED.store(true, std::sync::atomic::Ordering::Relaxed);
-    use_rect(0);
+    let (x, y, w, h) = scaled_scene_rect();
+    // A smaller picture goes off-screen and is stretched to the screen before the interface (`scale::resolve`).
+    let (sw, sh) = (RECTS[2].load(std::sync::atomic::Ordering::Relaxed), RECTS[3].load(std::sync::atomic::Ordering::Relaxed));
+    if (w, h) != (sw, sh) && scale::begin(w, h) {
+        unsafe {
+            vgl::glViewport(0, 0, w, h);
+            vgl::glScissor(0, 0, w, h);
+        }
+        return;
+    }
+    let (x, y, w, h) = if scale::unsupported() { (0, 0, sw, sh) } else { (x, y, w, h) };
+    unsafe {
+        vgl::glViewport(x, y, w, h);
+        vgl::glScissor(x, y, w, h);
+    }
 }
+/// Where interface draws land on the R36S: the middle band, the band moved to the top or bottom edge of the screen
+/// (corner HUD pieces), or the whole screen (a 4:3 picture). Set it, draw, then set `Band` again.
+#[derive(Clone, Copy)]
+pub enum UiArea {
+    Band,
+    Top,
+    Bottom,
+    Full,
+}
+#[cfg(all(feature = "r36s", not(target_os = "vita")))]
+static UI_AREA: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+#[cfg(all(feature = "r36s", not(target_os = "vita")))]
+pub fn set_ui_area(area: UiArea) {
+    UI_AREA.store(area as i32, std::sync::atomic::Ordering::Relaxed);
+}
+#[cfg(not(all(feature = "r36s", not(target_os = "vita"))))]
+#[inline]
+pub fn set_ui_area(_area: UiArea) {}
+
 /// Call before drawing the interface: the 16:9 band (R36S). A frame with no 3D pass is cleared first, so the
 /// bars above and below the band are black rather than stale.
 #[cfg(all(feature = "r36s", not(target_os = "vita")))]
 pub fn ui_viewport() {
+    resolve_scene();
     if !CLEARED.swap(true, std::sync::atomic::Ordering::Relaxed) {
         use_rect(0);
         unsafe {
@@ -152,12 +198,34 @@ pub fn ui_viewport() {
             vgl::glClear(vgl::GL_COLOR_BUFFER_BIT);
         }
     }
+    use std::sync::atomic::Ordering::Relaxed;
+    let area = UI_AREA.load(Relaxed);
+    if area == UiArea::Full as i32 {
+        use_rect(0);
+        return;
+    }
     use_rect(4);
+    let r = |i: usize| RECTS[i].load(Relaxed);
+    // GL counts y from the bottom of the screen.
+    let y = if area == UiArea::Top as i32 { r(3) - r(7) } else if area == UiArea::Bottom as i32 { 0 } else { r(5) };
+    unsafe {
+        vgl::glViewport(r(4), y, r(6), r(7));
+        vgl::glScissor(r(4), y, r(6), r(7));
+    }
 }
+/// R36S: the whole screen for a background draw (`on`), then back to the interface's area.
+#[cfg(all(feature = "r36s", not(target_os = "vita")))]
+pub(crate) fn fill_viewport(on: bool) {
+    if on { use_rect(0) } else { ui_viewport() }
+}
+#[cfg(not(all(feature = "r36s", not(target_os = "vita"))))]
+pub(crate) fn fill_viewport(_on: bool) {}
+
 /// Call before a full-screen overlay (the session-marker return dissolve): the whole screen on the R36S, whatever the
 /// frame already drew. It does not touch the frame's cleared flag. Nothing to do on the Vita.
 #[cfg(all(feature = "r36s", not(target_os = "vita")))]
 pub fn overlay_viewport() {
+    resolve_scene();
     use_rect(0);
 }
 #[cfg(not(all(feature = "r36s", not(target_os = "vita"))))]
@@ -170,20 +238,68 @@ pub fn scene_viewport() {}
 #[inline]
 pub fn ui_viewport() {}
 
+static CHEAP_FILTER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static LOW_PRECISION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static SKIP_MIPS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Optional speed-ups (settings.txt), set before the scene is made: cheaper texture filtering, half precision colour
+/// maths in the world shaders, and how many of the largest texture levels are left out of big textures.
+pub fn set_quality(cheap_filter: bool, low_precision: bool, skip_mips: u32) {
+    use std::sync::atomic::Ordering::Relaxed;
+    CHEAP_FILTER.store(cheap_filter, Relaxed);
+    LOW_PRECISION.store(low_precision, Relaxed);
+    SKIP_MIPS.store(skip_mips.min(2), Relaxed);
+}
+pub(crate) fn quality() -> (bool, bool, u32) {
+    use std::sync::atomic::Ordering::Relaxed;
+    (CHEAP_FILTER.load(Relaxed), LOW_PRECISION.load(Relaxed), SKIP_MIPS.load(Relaxed))
+}
+
+static SCENE_SCALE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1.0f32.to_bits());
+
+#[cfg(all(feature = "r36s", not(target_os = "vita")))]
+pub fn set_scene_scale(scale: f32) {
+    let clamped = if scale.is_finite() { scale.clamp(0.25, 1.0) } else { 1.0 };
+    SCENE_SCALE.store(clamped.to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
+#[cfg(not(all(feature = "r36s", not(target_os = "vita"))))]
+#[inline]
+pub fn set_scene_scale(_scale: f32) {}
+
+#[cfg(all(feature = "r36s", not(target_os = "vita")))]
+fn scaled_scene_rect() -> (i32, i32, i32, i32) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let sw = RECTS[2].load(Relaxed).max(1);
+    let sh = RECTS[3].load(Relaxed).max(1);
+    let scale = if scale::unsupported() { 1.0 } else { f32::from_bits(SCENE_SCALE.load(Relaxed)).clamp(0.25, 1.0) };
+    let w = ((sw as f32) * scale).round().max(1.0) as i32;
+    let h = ((sh as f32) * scale).round().max(1.0) as i32;
+    (0, 0, w, h)
+}
+
+/// Puts a scene drawn at a lower resolution on the whole screen (nothing to do otherwise).
+#[cfg(all(feature = "r36s", not(target_os = "vita")))]
+fn resolve_scene() {
+    use std::sync::atomic::Ordering::Relaxed;
+    scale::resolve(RECTS[2].load(Relaxed), RECTS[3].load(Relaxed));
+}
+
 /// The size in pixels of the area the 3D scene is drawn into.
 #[cfg(all(feature = "r36s", not(target_os = "vita")))]
 pub fn scene_pixels() -> (f32, f32) {
-    use std::sync::atomic::Ordering::Relaxed;
-    (RECTS[2].load(Relaxed) as f32, RECTS[3].load(Relaxed) as f32)
+    let (_, _, w, h) = scaled_scene_rect();
+    (w as f32, h as f32)
 }
 #[cfg(not(all(feature = "r36s", not(target_os = "vita"))))]
 pub fn scene_pixels() -> (f32, f32) {
     (math::WIDTH as f32, math::HEIGHT as f32)
 }
 
-/// Shows the frame (the swap waits for vblank); `dialog` is the Vita's system keyboard and has no meaning here.
+/// Presents the frame; `dialog` is the Vita's system keyboard and has no meaning here.
 #[cfg(all(feature = "r36s", not(target_os = "vita")))]
 pub fn swap(_dialog: bool) {
+    resolve_scene();
     unsafe { vita_platform::sdl::SDL_GL_SwapWindow(WINDOW.load(std::sync::atomic::Ordering::Acquire)) };
     CLEARED.store(false, std::sync::atomic::Ordering::Relaxed);
 }

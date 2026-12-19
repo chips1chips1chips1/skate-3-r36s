@@ -53,3 +53,14 @@ glUniformMatrix4fv
 glUseProgram
 glVertexAttribPointer
 glViewport
+glBindFramebuffer
+glDeleteFramebuffers
+glGenFramebuffers
+glFramebufferTexture2D
+glBindRenderbuffer
+glDeleteRenderbuffers
+glGenRenderbuffers
+glRenderbufferStorage
+glFramebufferRenderbuffer
+glCheckFramebufferStatus
+glGetString

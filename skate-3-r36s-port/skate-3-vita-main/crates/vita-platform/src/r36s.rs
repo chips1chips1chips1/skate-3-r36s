@@ -2,7 +2,7 @@
 //! thread placement and memory figures. The handheld has no touch panels and no stick clicks, so the Vita's
 //! touch zones are replaced as follows (see `controls.rs` for the mapping that consumes this):
 //!
-//! The default layout (every line editable in the player's `controls.txt`, see `layout.rs`): L1 / R1 are LB / RB,
+//! The default layout (every button mapping editable in the player's `settings.txt`, see `layout.rs`): L1 / R1 are LB / RB,
 //! L2 / R2 are LT / RT, and Select + L1 / Select + R1 are L3 / R3 (the bail chord needs LT + RT + L3 + R3).
 use crate::controls::{self, Area, Pad, Settings, Touch, sce};
 use crate::sdl::{self, *};
@@ -42,7 +42,7 @@ fn controller() -> *mut core::ffi::c_void {
         return current;
     }
     unsafe {
-        SDL_InitSubSystem(SDL_INIT_JOYSTICK | SDL_INIT_GAMECONTROLLER);
+        sdl::init_subsystem(SDL_INIT_JOYSTICK | SDL_INIT_GAMECONTROLLER);
         for index in 0..SDL_NumJoysticks() {
             if SDL_IsGameController(index) != 0 {
                 let c = SDL_GameControllerOpen(index);
@@ -56,8 +56,8 @@ fn controller() -> *mut core::ffi::c_void {
     core::ptr::null_mut()
 }
 
-/// Where the player's button layout lives: next to the binary, in the port folder (the launcher runs from there).
-pub const CONTROLS_PATH: &str = "controls.txt";
+/// The player's combined button and render settings file, next to the binary in the port folder.
+pub const CONTROLS_PATH: &str = "settings.txt";
 
 static LAYOUT: OnceLock<Layout> = OnceLock::new();
 static ACTIVE_SECTION: AtomicU8 = AtomicU8::new(0);
@@ -77,25 +77,34 @@ fn active_section() -> Section {
     }
 }
 
-/// The layout: `controls.txt` if it is there (a line that cannot be used is skipped and logged), else the default,
-/// which is also written to `controls.txt` so the player has the file and its key.
+/// The layout: `settings.txt` if it is there (a line that cannot be used is skipped and logged). Only when there is
+/// no file is the default written; a file that cannot be read is left alone.
 fn layout() -> &'static Layout {
-    LAYOUT.get_or_init(|| match std::fs::read_to_string(CONTROLS_PATH) {
-        Ok(text) => {
-            let (layout, warnings) = Layout::parse(&text);
-            println!("controls: layout read from {CONTROLS_PATH}");
-            for warning in warnings {
-                println!("controls: {CONTROLS_PATH} {warning} (skipped)");
+    LAYOUT.get_or_init(|| {
+        let folder = std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_default();
+        let text = match std::fs::read(CONTROLS_PATH) {
+            Ok(bytes) => {
+                println!("controls: layout read from {folder}/{CONTROLS_PATH}");
+                layout::decode(&bytes)
             }
-            layout
-        }
-        Err(_) => {
-            match std::fs::write(CONTROLS_PATH, layout::DEFAULT_FILE) {
-                Ok(()) => println!("controls: wrote the default layout to {CONTROLS_PATH}"),
-                Err(e) => println!("controls: could not write {CONTROLS_PATH}: {e}"),
+            Err(e) => {
+                if e.kind() == std::io::ErrorKind::NotFound {
+                    match std::fs::write(CONTROLS_PATH, layout::DEFAULT_FILE) {
+                        Ok(()) => println!("controls: wrote the default layout to {folder}/{CONTROLS_PATH}"),
+                        Err(e) => println!("controls: could not write {CONTROLS_PATH}: {e}"),
+                    }
+                } else {
+                    println!("controls: could not read {CONTROLS_PATH}: {e} (using the default, file left alone)");
+                }
+                // The same layout as the written file, so the first start plays like every later one.
+                layout::DEFAULT_FILE.to_owned()
             }
-            Layout::default()
+        };
+        let (layout, warnings) = Layout::parse(&text);
+        for warning in warnings {
+            println!("controls: {CONTROLS_PATH} {warning} (skipped)");
         }
+        layout
     })
 }
 
@@ -151,7 +160,7 @@ pub struct Input {
 impl Input {
     pub fn new() -> Self {
         controller();
-        layout(); // reads (or writes) controls.txt now, so the player has the file after the first start
+        layout(); // reads (or writes) settings.txt now, so the player has the file after the first start
         let area = Area { min_x: 0, min_y: 0, max_x: 1, max_y: 1 };
         Self { front_area: area, rear_area: area }
     }
@@ -239,7 +248,7 @@ unsafe extern "C" fn audio_callback(userdata: *mut core::ffi::c_void, stream: *m
 /// call. Returns false if the device did not open.
 pub fn start_audio(fill: impl FnMut(&mut [i16]) + Send + 'static) -> bool {
     unsafe {
-        if SDL_InitSubSystem(SDL_INIT_AUDIO) != 0 {
+        if sdl::init_subsystem(SDL_INIT_AUDIO) != 0 {
             println!("SDL audio init failed: {}", sdl::error());
             return false;
         }

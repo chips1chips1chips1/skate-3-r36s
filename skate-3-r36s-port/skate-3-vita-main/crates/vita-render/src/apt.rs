@@ -57,6 +57,8 @@ const STAGE: (f32, f32) = (1280.0, 720.0);
 const FLOATS: usize = 4;
 
 pub struct Apt {
+    /// Leave out a movie's full screen pictures (our own backdrop is under it).
+    pub hide_backdrops: bool,
     program: crate::gl::Program,
     vbo: GLuint,
     textures: BTreeMap<String, GLuint>,
@@ -78,7 +80,7 @@ impl Apt {
             let mut vbo = 0;
             glGenBuffers(1, &mut vbo);
             let (multiply, add) = (program.uniform(c"colorMultiply"), program.uniform(c"colorAdd"));
-            let mut apt = Self { program, vbo, textures: BTreeMap::new(), verts: Vec::with_capacity(16 * 1024), multiply, add };
+            let mut apt = Self { hide_backdrops: false, program, vbo, textures: BTreeMap::new(), verts: Vec::with_capacity(16 * 1024), multiply, add };
             // Untextured fills of the movies (an empty texture key).
             apt.add_texture("white", 1, 1, &[255; 4]);
             apt
@@ -178,7 +180,8 @@ impl Apt {
             add: [0.0; 4],
             fill: skate_ui::fe::apt_scene::Fill::TextureClamped,
         };
-        self.draw(std::slice::from_ref(&quad));
+        // Our own picture or a frame read back: already screen-shaped, so never widened.
+        self.draw_batches(std::slice::from_ref(&quad), false);
     }
 
     pub fn has_texture(&self, key: &str) -> bool {
@@ -188,16 +191,39 @@ impl Apt {
     /// Draws one frame of the movie over whatever is on screen (no clear, no swap).
     /// Batches whose texture was not uploaded are skipped.
     pub fn draw<D: Batch>(&mut self, draws: &[D]) {
+        self.draw_batches(draws, true);
+    }
+
+    /// With `fill`, on a screen taller than 16:9 a batch covering the whole stage (a background, a fade) is drawn over
+    /// the whole screen, scaled the same both ways: its sides are cropped and nothing is squashed.
+    fn draw_batches<D: Batch>(&mut self, draws: &[D], fill: bool) {
         crate::ui_viewport();
+        // 4/3 on a 4:3 panel.
+        let widen = (WIDTH as f32 / HEIGHT as f32 / crate::math::aspect()).max(1.0);
         self.verts.clear();
-        let mut batches: Vec<(GLuint, GLint, GLsizei, &D)> = Vec::with_capacity(draws.len());
+        let mut batches: Vec<(GLuint, GLint, GLsizei, &D, bool)> = Vec::with_capacity(draws.len());
         for d in draws {
             let Some(&texture) = self.textures.get(d.texture()) else { continue };
             let first = (self.verts.len() / FLOATS) as GLint;
+            let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
             for (position, uv) in d.vertices() {
+                for i in 0..2 {
+                    lo[i] = lo[i].min(position[i]);
+                    hi[i] = hi[i].max(position[i]);
+                }
                 self.verts.extend_from_slice(&[position[0], position[1], uv[0], uv[1]]);
             }
-            batches.push((texture, first, d.vertex_count() as GLsizei, d));
+            let full = fill && widen > 1.01 && ((lo[0] <= 8.0 && lo[1] <= 8.0 && hi[0] >= STAGE.0 - 8.0 && hi[1] >= STAGE.1 - 8.0) || ((hi[0] - lo[0]) >= STAGE.0 * 0.75 && (hi[1] - lo[1]) >= STAGE.1 * 0.45));
+            if full && self.hide_backdrops && !d.texture().is_empty() {
+                self.verts.truncate(first as usize * FLOATS);
+                continue;
+            }
+            if full {
+                for v in self.verts[first as usize * FLOATS..].chunks_exact_mut(FLOATS) {
+                    v[0] = STAGE.0 / 2.0 + (v[0] - STAGE.0 / 2.0) * widen;
+                }
+            }
+            batches.push((texture, first, d.vertex_count() as GLsizei, d, full));
         }
         if batches.is_empty() {
             return;
@@ -219,12 +245,20 @@ impl Apt {
                 glEnableVertexAttribArray(index as GLuint);
                 glVertexAttribPointer(index as GLuint, 2, GL_FLOAT, GL_FALSE, stride, (offset * size_of::<f32>()) as *const c_void);
             }
-            for (texture, first, count, d) in batches {
+            let mut filling = false;
+            for (texture, first, count, d, full) in batches {
+                if full != filling {
+                    filling = full;
+                    crate::fill_viewport(full);
+                }
                 glBindTexture(GL_TEXTURE_2D, texture);
                 let (multiply, add) = (d.multiply(), d.add());
                 glUniform4f(self.multiply, multiply[0], multiply[1], multiply[2], multiply[3]);
                 glUniform4f(self.add, add[0], add[1], add[2], add[3]);
                 glDrawArrays(GL_TRIANGLES, first, count);
+            }
+            if filling {
+                crate::fill_viewport(false);
             }
             glDisable(GL_BLEND);
         }

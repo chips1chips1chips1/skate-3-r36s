@@ -49,7 +49,7 @@ pub struct LocationUnlocks {
 
 impl Default for LocationUnlocks {
     fn default() -> Self {
-        Self { all: false, granted: Default::default(), locked: ["gamestart", "dist_skateschool"].map(str::to_owned).into() }
+        Self { all: false, granted: Default::default(), locked: ["gamestart"].map(str::to_owned).into() }
     }
 }
 
